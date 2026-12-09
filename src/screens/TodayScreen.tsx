@@ -1,0 +1,402 @@
+import React, { useMemo, useState } from 'react';
+import { AlertTriangle, ChevronRight, Leaf, Pencil, Plus, Sparkles, Trash2, Utensils } from 'lucide-react';
+import { EditLoggedMealSheet } from '../components/EditLoggedMealSheet';
+import { MealSuggestionsSheet } from '../components/MealSuggestionsSheet';
+import { CalorieRing, IosInstallBanner, MacroBar, TopBar } from '../components/UiPrimitives';
+import {
+  formatNumber,
+  formatNutrientAmount,
+  localizedCategoryLabel,
+  localizedFoodName,
+  localizedMealSlot,
+  localizedNutrientName,
+  localizedStatus,
+  NUTRIENT_BY_ID,
+  t,
+} from '../domain/i18n';
+import { formatEpochDayShort, todayEpochDay } from '../domain/nutritionCalculator';
+import type { MealLogEntry, NutrientCategory, NutrientStatus, NutrientType } from '../domain/types';
+import { useApp } from '../state/AppContext';
+
+const CATEGORIES: NutrientCategory[] = ['VITAMINS', 'MINERALS_ELECTROLYTES', 'TRACE_ELEMENTS'];
+const STATUSES: NutrientStatus[] = ['LOW', 'OPTIMAL', 'HIGH'];
+
+export const TodayScreen: React.FC<{
+  onQuickLog: () => void;
+  onOpenProfile: () => void;
+  onOpenTrends: () => void;
+  onOpenNutrient: (type: NutrientType) => void;
+}> = ({ onQuickLog, onOpenProfile, onOpenTrends, onOpenNutrient }) => {
+  const {
+    profile,
+    selectedEpochDay,
+    setSelectedEpochDay,
+    daySummary,
+    chronicShortfalls14d,
+    mealSuggestions,
+    editMeal,
+    removeMeal,
+    logMeals,
+    showToast,
+  } = useApp();
+  const lang = profile.language;
+
+  const [statusFilter, setStatusFilter] = useState<NutrientStatus | null>(null);
+  const [editingEntry, setEditingEntry] = useState<MealLogEntry | null>(null);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+
+  const days = useMemo(() => {
+    const today = todayEpochDay();
+    return Array.from({ length: 14 }, (_, i) => today - 13 + i);
+  }, []);
+
+  const chronicAlerts = useMemo(
+    () =>
+      chronicShortfalls14d.nutrientReports.filter(
+        (r) => r.riskLevel === 'HIGH_RISK' || r.riskLevel === 'CHRONIC_DEFICIT'
+      ),
+    [chronicShortfalls14d]
+  );
+
+  return (
+    <div className="pb-24">
+      <TopBar
+        lang={lang}
+        onOpenProfile={onOpenProfile}
+        title={
+          <span className="flex items-center gap-1.5">
+            <Leaf className="w-5 h-5 text-nutri-500" />
+            NutriLearn
+          </span>
+        }
+        right={
+          <button
+            onClick={onQuickLog}
+            className="px-3.5 py-1.5 rounded-full bg-nutri-100 dark:bg-nutri-900/70 text-nutri-700 dark:text-nutri-300 font-bold text-xs flex items-center gap-1 active:scale-95 transition"
+          >
+            <Plus className="w-4 h-4" />
+            {t(lang, 'Log', 'Erfassen')}
+          </button>
+        }
+      />
+
+      <IosInstallBanner lang={lang} />
+
+      <main className="max-w-lg mx-auto px-4 pt-3 space-y-4">
+        {/* Date strip */}
+        <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+          {days.map((d) => {
+            const info = formatEpochDayShort(d, lang);
+            const selected = d === selectedEpochDay;
+            return (
+              <button
+                key={d}
+                onClick={() => setSelectedEpochDay(d)}
+                className={`shrink-0 w-12 py-2 rounded-2xl flex flex-col items-center justify-center transition ${
+                  selected
+                    ? 'bg-nutri-500 text-white shadow-sm'
+                    : 'bg-white dark:bg-[#16201b] text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-800'
+                }`}
+              >
+                <span className="text-[10px] font-semibold opacity-80">{info.weekday}</span>
+                <span className="text-sm font-bold">{info.dayNum}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Macro overview card */}
+        <section className="p-4 rounded-3xl bg-white dark:bg-[#16201b] shadow-sm border border-slate-200/70 dark:border-slate-800 flex items-center gap-4">
+          <CalorieRing consumed={daySummary.totals.kcal} target={daySummary.targets.kcal} lang={lang} />
+          <div className="flex-1 space-y-2.5 min-w-0">
+            <MacroBar
+              label={t(lang, 'Protein', 'Eiweiß')}
+              consumed={daySummary.totals.proteinG}
+              target={daySummary.targets.proteinG}
+              barClass="bg-emerald-500"
+            />
+            <MacroBar
+              label={t(lang, 'Carbohydrates', 'Kohlenhydrate')}
+              consumed={daySummary.totals.carbsG}
+              target={daySummary.targets.carbsG}
+              barClass="bg-amber-500"
+            />
+            <MacroBar
+              label={t(lang, 'Fats', 'Fette')}
+              consumed={daySummary.totals.fatG}
+              target={daySummary.targets.fatG}
+              barClass="bg-sky-500"
+            />
+          </div>
+        </section>
+
+        {/* Logged Meals */}
+        <section className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="font-bold text-sm">
+              {t(lang, `Logged Meals (${daySummary.entries.length})`, `Erfasste Mahlzeiten (${daySummary.entries.length})`)}
+            </h2>
+            <span className="text-xs text-slate-500">
+              {t(lang, 'Fiber', 'Ballaststoffe')}: {Math.round(daySummary.totals.fiberG)}g /{' '}
+              {Math.round(daySummary.targets.fiberG)}g
+            </span>
+          </div>
+
+          {daySummary.entries.length === 0 ? (
+            <div className="p-4 rounded-2xl bg-slate-100/80 dark:bg-slate-900/60 flex items-center gap-3">
+              <Utensils className="w-5 h-5 text-nutri-600 shrink-0" />
+              <div className="text-xs text-slate-600 dark:text-slate-300">
+                <div className="font-bold text-slate-800 dark:text-slate-100">
+                  {t(lang, 'No meals logged yet', 'Noch keine Mahlzeiten erfasst')}
+                </div>
+                {t(
+                  lang,
+                  'Search foods, scan a barcode, or snap a meal photo to watch your 24 micronutrients fill up.',
+                  'Suche Lebensmittel, scanne einen Barcode oder fotografiere dein Essen, um alle 24 Mikronährstoffe zu verfolgen.'
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {daySummary.entries.map((entry) => (
+                <div
+                  key={entry.id}
+                  onClick={() => setEditingEntry(entry)}
+                  className="p-3 rounded-2xl bg-white dark:bg-[#16201b] border border-slate-200/70 dark:border-slate-800 flex items-center gap-2.5 cursor-pointer active:scale-[0.99] transition"
+                >
+                  {entry.photoUri && (
+                    <img src={entry.photoUri} alt="" className="w-12 h-12 rounded-xl object-cover shrink-0" />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-1.5 text-[10px]">
+                      <span className="font-bold uppercase text-nutri-600 dark:text-nutri-400">
+                        {localizedMealSlot(entry.mealSlot, lang)}
+                      </span>
+                      <span className="text-slate-400">
+                        • {formatNumber(entry.gramsOrMl)} {entry.unit}
+                      </span>
+                    </div>
+                    <div className="font-semibold text-sm truncate">{localizedFoodName(entry.foodName, lang)}</div>
+                    <div className="text-xs text-slate-500">
+                      {Math.round(entry.nutrients.kcal)} kcal • {t(lang, 'P', 'E')} {Math.round(entry.nutrients.proteinG)}g{' '}
+                      {t(lang, 'C', 'KH')} {Math.round(entry.nutrients.carbsG)}g F {Math.round(entry.nutrients.fatG)}g
+                    </div>
+                  </div>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingEntry(entry);
+                    }}
+                    aria-label={t(lang, 'Edit', 'Bearbeiten')}
+                    className="p-2 rounded-full text-nutri-600 hover:bg-nutri-50 dark:hover:bg-nutri-900/40"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeMeal(entry.id);
+                    }}
+                    aria-label={t(lang, 'Delete', 'Löschen')}
+                    className="p-2 rounded-full text-slate-400 hover:text-rose-500"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Chronic 14-day shortfall alert */}
+        {chronicAlerts.length > 0 && (
+          <section className="p-4 rounded-3xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 space-y-2">
+            <div className="flex items-center gap-2 font-bold text-sm text-amber-800 dark:text-amber-300">
+              <AlertTriangle className="w-4 h-4" />
+              {t(
+                lang,
+                `14-Day Chronic Shortfall Alert (${chronicAlerts.length})`,
+                `14-Tage-Mangelhinweis (${chronicAlerts.length})`
+              )}
+            </div>
+            <p className="text-xs text-amber-900/80 dark:text-amber-200/80">
+              {chronicAlerts
+                .slice(0, 3)
+                .map((c) => `${NUTRIENT_BY_ID[c.type].shortCode} ${Math.round(c.adjustedAveragePercent)}%`)
+                .join(' • ')}
+            </p>
+            <button
+              onClick={onOpenTrends}
+              className="px-3.5 py-2 rounded-xl bg-amber-200/80 dark:bg-amber-900/60 text-amber-950 dark:text-amber-100 text-xs font-bold"
+            >
+              {t(lang, 'Inspect Long-Term Trends', 'Langzeit-Trends ansehen')}
+            </button>
+          </section>
+        )}
+
+        {/* Smart Meal Gap-Filler */}
+        <section className="p-4 rounded-3xl bg-nutri-50 dark:bg-nutri-900/35 border border-nutri-200 dark:border-nutri-800 space-y-2.5">
+          <div className="flex items-center gap-2 font-bold text-sm text-nutri-800 dark:text-nutri-200">
+            <Sparkles className="w-4 h-4 text-nutri-600" />
+            {t(lang, 'Complete Meal Gap-Filler', 'Smarte Mahlzeiten-Vorschläge')}
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-300">
+            {t(
+              lang,
+              `${mealSuggestions.missingNutrients.length} missing micronutrients today`,
+              `${mealSuggestions.missingNutrients.length} fehlende Mikronährstoffe heute`
+            )}
+          </p>
+          <button
+            onClick={() => setShowSuggestions(true)}
+            className="px-4 py-2.5 rounded-xl bg-nutri-500 text-white text-xs font-bold shadow-sm"
+          >
+            {t(
+              lang,
+              `Suggest Complete Meals (${mealSuggestions.suggestions.length})`,
+              `Mahlzeiten vorschlagen (${mealSuggestions.suggestions.length})`
+            )}
+          </button>
+        </section>
+
+        {/* 24 Micronutrients Breakdown */}
+        <section className="space-y-3 pt-1">
+          <div>
+            <h2 className="font-bold text-base">{t(lang, 'Micronutrient Breakdown (24)', 'Mikronährstoffe im Detail (24)')}</h2>
+            <p className="text-xs text-slate-500">
+              {t(
+                lang,
+                'Tap any micronutrient to open its science & absorption deep-dive',
+                'Tippe auf einen Nährstoff für Wissenschaft & Aufnahme-Tipps'
+              )}
+            </p>
+          </div>
+
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+            <button
+              onClick={() => setStatusFilter(null)}
+              className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold ${
+                statusFilter === null ? 'bg-nutri-500 text-white' : 'bg-white dark:bg-[#16201b] border border-slate-200 dark:border-slate-800'
+              }`}
+            >
+              {t(lang, 'All (24)', 'Alle (24)')}
+            </button>
+            {STATUSES.map((st) => {
+              const cnt = daySummary.micronutrientStatuses.filter((m) => m.status === st).length;
+              return (
+                <button
+                  key={st}
+                  onClick={() => setStatusFilter(statusFilter === st ? null : st)}
+                  className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold ${
+                    statusFilter === st ? 'bg-nutri-500 text-white' : 'bg-white dark:bg-[#16201b] border border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  {localizedStatus(st, lang)} ({cnt})
+                </button>
+              );
+            })}
+          </div>
+
+          {CATEGORIES.map((cat) => {
+            const items = daySummary.micronutrientStatuses.filter(
+              (m) => NUTRIENT_BY_ID[m.type].category === cat && (!statusFilter || m.status === statusFilter)
+            );
+            if (!items.length) return null;
+            return (
+              <div key={cat} className="space-y-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-nutri-600 dark:text-nutri-400 px-1 pt-1">
+                  {localizedCategoryLabel(cat, lang)}
+                </h3>
+                {items.map((intake) => {
+                  const color =
+                    intake.status === 'HIGH'
+                      ? 'bg-rose-500'
+                      : intake.status === 'OPTIMAL'
+                        ? 'bg-nutri-500'
+                        : 'bg-amber-500';
+                  return (
+                    <button
+                      key={intake.type}
+                      onClick={() => onOpenNutrient(intake.type)}
+                      className="w-full text-left p-3 rounded-2xl bg-white dark:bg-[#16201b] border border-slate-200/70 dark:border-slate-800 space-y-1.5 active:scale-[0.99] transition"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold">{localizedNutrientName(intake.type, lang)}</span>
+                        <span className="flex items-center gap-1 font-bold">
+                          {Math.round(intake.percentOfRda)}%
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${color}`}
+                          style={{ width: `${Math.min(100, intake.percentOfRda)}%` }}
+                        />
+                      </div>
+                      <div className="flex justify-between text-[11px] text-slate-500">
+                        <span>
+                          {formatNutrientAmount(intake.consumed, intake.type)} / {formatNutrientAmount(intake.rda, intake.type)}
+                        </span>
+                        <span className="font-medium">{localizedStatus(intake.status, lang)}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </section>
+      </main>
+
+      <EditLoggedMealSheet
+        entry={editingEntry}
+        dailyTargets={daySummary.targets}
+        dayTotals={daySummary.totals}
+        lang={lang}
+        onClose={() => setEditingEntry(null)}
+        onSave={async (updated) => {
+          setEditingEntry(null);
+          await editMeal(updated);
+          showToast(t(lang, 'Meal updated', 'Eintrag aktualisiert'));
+        }}
+        onDelete={async (id) => {
+          setEditingEntry(null);
+          await removeMeal(id);
+          showToast(t(lang, 'Meal deleted', 'Eintrag gelöscht'));
+        }}
+        onOpenNutrient={(type) => {
+          setEditingEntry(null);
+          onOpenNutrient(type);
+        }}
+      />
+
+      <MealSuggestionsSheet
+        open={showSuggestions}
+        result={mealSuggestions}
+        summary={daySummary}
+        geminiApiKey={profile.geminiApiKey}
+        aiSpeedMode={profile.aiSpeedMode}
+        lang={lang}
+        onClose={() => setShowSuggestions(false)}
+        onOpenProfile={onOpenProfile}
+        onLogMeal={async (sug, slot) => {
+          const now = Date.now();
+          await logMeals(
+            sug.ingredients.map((ing, idx) => ({
+              epochDay: selectedEpochDay,
+              loggedAtMillis: now + idx,
+              mealSlot: slot,
+              foodName: ing.food.name,
+              foodId: ing.food.id || null,
+              gramsOrMl: ing.grams,
+              unit: ing.food.per100Unit,
+              mixSummary: `${sug.isAiGenerated ? 'Gemini AI' : 'Smart Meal'}: ${sug.title}`,
+              nutrients: ing.nutrients,
+            }))
+          );
+          showToast(t(lang, `Logged ${sug.title}`, `${sug.title} erfasst`));
+        }}
+      />
+    </div>
+  );
+};

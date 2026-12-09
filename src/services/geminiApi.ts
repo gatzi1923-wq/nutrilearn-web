@@ -1,0 +1,333 @@
+import { NUTRIENT_DEFINITIONS } from '../data/generated/nutrients';
+import { NUTRIENT_BY_ID } from '../domain/i18n';
+import { addProfiles, amountOf, emptyProfile, rdaFor } from '../domain/nutritionCalculator';
+import type {
+  AiSpeedMode,
+  AppLanguage,
+  CompleteMealSuggestion,
+  DailyNutritionSummary,
+  DetectedMealItem,
+  MealSlot,
+  MealVisionAnalysis,
+  NutrientProfile,
+  NutrientType,
+} from '../domain/types';
+
+const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
+
+const MODEL_BY_SPEED: Record<AiSpeedMode, string> = {
+  FAST_FLASH: 'gemini-2.5-flash',
+  ULTRA_FAST_LITE: 'gemini-2.5-flash-lite',
+  DEEP_HYDROGEN: 'gemini-2.5-pro',
+};
+
+const ALIAS_TO_NUTRIENT: Record<string, NutrientType> = {};
+for (const def of NUTRIENT_DEFINITIONS) {
+  ALIAS_TO_NUTRIENT[def.id.toLowerCase()] = def.id;
+  for (const alias of def.aliases) {
+    ALIAS_TO_NUTRIENT[alias.toLowerCase()] = def.id;
+  }
+}
+
+export function buildVisionUserPrompt(language: AppLanguage, userContext = ''): string {
+  const cleaned = userContext.trim();
+  const base =
+    language === 'GERMAN'
+      ? 'Identify each food item in this meal photo with realistic grams, macros, and top 5-8 key micronutrients. Write meal_title and every item name in natural German (Deutsch), while keeping all JSON keys and key_micronutrients keys in exact English schema format.'
+      : 'Identify each food item in this meal photo with realistic grams, macros, and top 5-8 key micronutrients.';
+  if (!cleaned) return base;
+  return `${base}\n\nUser-provided meal context: "${cleaned}"\nUse this description as authoritative context to accurately identify visually ambiguous, blended, or hidden ingredients (such as soup bases, legumes, smoothies, sauces, milk types, or cooking oils) while estimating portion grams from the photo.`;
+}
+
+const VISION_SYSTEM_PROMPT = `You are a clinical nutritionist and food-vision analyst.
+Inspect the meal photo carefully and return ONLY valid JSON matching:
+{"meal_title": string, "items": [{"name": string, "estimated_grams": number, "confidence": number, "kcal": number, "protein_g": number, "carbs_g": number, "fat_g": number, "fiber_g": number, "key_micronutrients": { [canonical_key]: number }}]}
+If the user provides an optional description or context note (e.g. naming a soup, stew, smoothie, sauce, milk type, or cooking oil), treat it as authoritative guidance for identifying visually ambiguous or blended ingredients while estimating portion sizes from the photo.
+Use canonical micronutrient keys: vitamin_a_mcg, vitamin_b1_mg, vitamin_b2_mg, vitamin_b3_mg, vitamin_b5_mg, vitamin_b6_mg, vitamin_b7_mcg, vitamin_b9_mcg, vitamin_b12_mcg, vitamin_c_mg, vitamin_d_mcg, vitamin_e_mg, vitamin_k_mcg, calcium_mg, phosphorus_mg, potassium_mg, sodium_mg, magnesium_mg, iron_mg, zinc_mg, iodine_mcg, selenium_mcg, copper_mg, manganese_mg.`;
+
+function parseMicrosRecord(raw: Record<string, unknown> | undefined): Partial<Record<NutrientType, number>> {
+  const out: Partial<Record<NutrientType, number>> = {};
+  if (!raw) return out;
+  for (const [k, v] of Object.entries(raw)) {
+    const type = ALIAS_TO_NUTRIENT[k.toLowerCase().trim()];
+    const num = typeof v === 'number' ? v : Number(v);
+    if (type && Number.isFinite(num) && num > 0) {
+      out[type] = num;
+    }
+  }
+  return out;
+}
+
+export function compressImageFileToJpegBase64(file: File, maxDim = 768, quality = 0.78): Promise<{ base64: string; dataUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        const ratio = Math.min(maxDim / width, maxDim / height);
+        width = Math.round(width * ratio);
+        height = Math.round(height * ratio);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return reject(new Error('Canvas unavailable'));
+      ctx.drawImage(img, 0, 0, width, height);
+      const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      const base64 = dataUrl.split(',')[1] ?? '';
+      resolve({ base64, dataUrl });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Could not decode image'));
+    };
+    img.src = url;
+  });
+}
+
+export function getDemoVisionAnalysis(language: AppLanguage, photoUri?: string | null): MealVisionAnalysis {
+  const isDe = language === 'GERMAN';
+  const items: DetectedMealItem[] = [
+    {
+      id: crypto.randomUUID(),
+      name: isDe ? 'Rote Linsensuppe mit Karotten' : 'Red Lentil & Carrot Soup',
+      estimatedGrams: 350,
+      editedGrams: 350,
+      confidence: 0.92,
+      included: true,
+      baseNutrients: {
+        kcal: 295,
+        proteinG: 17.5,
+        carbsG: 44.0,
+        fatG: 5.5,
+        fiberG: 12.2,
+        micronutrients: {
+          VITAMIN_A: 420,
+          VITAMIN_B9: 210,
+          IRON: 5.2,
+          MAGNESIUM: 68,
+          POTASSIUM: 690,
+          ZINC: 2.3,
+          VITAMIN_C: 14,
+        },
+      },
+    },
+    {
+      id: crypto.randomUUID(),
+      name: isDe ? 'Vollkorn-Sauerteigbrot' : 'Whole Wheat Sourdough Bread',
+      estimatedGrams: 60,
+      editedGrams: 60,
+      confidence: 0.89,
+      included: true,
+      baseNutrients: {
+        kcal: 152,
+        proteinG: 6.2,
+        carbsG: 28.8,
+        fatG: 1.5,
+        fiberG: 4.1,
+        micronutrients: {
+          VITAMIN_B1: 0.19,
+          SELENIUM: 19,
+          MAGNESIUM: 42,
+          MANGANESE: 1.2,
+        },
+      },
+    },
+  ];
+  return {
+    mealTitle: isDe ? 'Rote Linsensuppe mit Sauerteigbrot (Demo)' : 'Red Lentil Soup with Sourdough Bread (Demo)',
+    items,
+    photoUri: photoUri ?? null,
+    modelUsed: isDe ? 'Demo-Modus (Gemini-Schlüssel im Profil hinzufügen)' : 'Demo Mode (add free Gemini API key in Profile)',
+    isDemo: true,
+  };
+}
+
+export async function analyzeMealPhotoWithGemini(params: {
+  file: File;
+  apiKey: string;
+  speedMode: AiSpeedMode;
+  language: AppLanguage;
+  userContext: string;
+}): Promise<MealVisionAnalysis> {
+  const { base64, dataUrl } = await compressImageFileToJpegBase64(params.file);
+  const key = params.apiKey.trim();
+  if (!key) {
+    return getDemoVisionAnalysis(params.language, dataUrl);
+  }
+
+  const model = MODEL_BY_SPEED[params.speedMode] ?? 'gemini-2.5-flash';
+  const prompt = buildVisionUserPrompt(params.language, params.userContext);
+
+  const res = await fetch(`${GEMINI_ENDPOINT}/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: VISION_SYSTEM_PROMPT }] },
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: prompt },
+            { inlineData: { mimeType: 'image/jpeg', data: base64 } },
+          ],
+        },
+      ],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature: 0.2,
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    const m = errText.match(/"message"\s*:\s*"([^"]+)"/);
+    throw new Error(m ? `Gemini API (${res.status}): ${m[1]}` : `Gemini API error (${res.status})`);
+  }
+
+  const json = await res.json();
+  const rawText: string = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('') ?? '';
+  const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+  const parsed = JSON.parse(cleaned);
+
+  const items: DetectedMealItem[] = (Array.isArray(parsed.items) ? parsed.items : []).map(
+    (it: Record<string, unknown>) => {
+      const grams = Math.max(5, Number(it.estimated_grams ?? 100));
+      return {
+        id: crypto.randomUUID(),
+        name: String(it.name ?? 'Meal Item'),
+        estimatedGrams: grams,
+        editedGrams: grams,
+        confidence: Math.min(1, Math.max(0.1, Number(it.confidence ?? 0.85))),
+        included: true,
+        baseNutrients: {
+          kcal: Math.max(0, Number(it.kcal ?? 0)),
+          proteinG: Math.max(0, Number(it.protein_g ?? 0)),
+          carbsG: Math.max(0, Number(it.carbs_g ?? 0)),
+          fatG: Math.max(0, Number(it.fat_g ?? 0)),
+          fiberG: Math.max(0, Number(it.fiber_g ?? 0)),
+          micronutrients: parseMicrosRecord(it.key_micronutrients as Record<string, unknown> | undefined),
+        },
+      };
+    }
+  );
+
+  return {
+    mealTitle: String(parsed.meal_title ?? 'Analyzed Meal'),
+    items,
+    photoUri: dataUrl,
+    modelUsed: model,
+    isDemo: false,
+  };
+}
+
+export async function generateAiChefMeals(params: {
+  apiKey: string;
+  speedMode: AiSpeedMode;
+  language: AppLanguage;
+  summary: DailyNutritionSummary;
+  missingNutrients: NutrientType[];
+  avoidedHighNutrients: NutrientType[];
+  preferredSlot: MealSlot;
+  userNote: string;
+}): Promise<CompleteMealSuggestion[]> {
+  const key = params.apiKey.trim();
+  if (!key) throw new Error('Missing Gemini API key');
+  const model = MODEL_BY_SPEED[params.speedMode] ?? 'gemini-2.5-flash';
+  const remKcal = Math.max(250, Math.round(params.summary.targets.kcal - params.summary.totals.kcal));
+
+  const langRule =
+    params.language === 'GERMAN'
+      ? 'Write title, subtitle, synergy_note, and every ingredient name in natural German (Deutsch), keeping JSON keys and canonical micronutrient keys in English.'
+      : 'Write title, subtitle, synergy_note, and ingredient names in clear English.';
+
+  const userPrompt = `Create 3 realistic, delicious ${params.preferredSlot} meal recipes (~${remKcal} kcal remaining today).
+Prioritize these missing micronutrients: ${params.missingNutrients.slice(0, 8).map((n) => NUTRIENT_BY_ID[n].displayName).join(', ') || 'balanced micronutrients'}.
+STRICTLY AVOID adding high amounts of: ${params.avoidedHighNutrients.map((n) => NUTRIENT_BY_ID[n].displayName).join(', ') || 'none'}.
+${params.userNote.trim() ? `User preference: ${params.userNote.trim()}` : ''}
+${langRule}
+Return ONLY valid JSON:
+{"meals":[{"title":string,"subtitle":string,"synergy_note":string,"ingredients":[{"name":string,"grams":number,"kcal":number,"protein_g":number,"carbs_g":number,"fat_g":number,"fiber_g":number,"key_micronutrients":{[canonical_key]:number}}]}]}`;
+
+  const res = await fetch(`${GEMINI_ENDPOINT}/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      generationConfig: { responseMimeType: 'application/json', temperature: 0.4 },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    const m = errText.match(/"message"\s*:\s*"([^"]+)"/);
+    throw new Error(m ? `Gemini API (${res.status}): ${m[1]}` : `Gemini API error (${res.status})`);
+  }
+
+  const json = await res.json();
+  const rawText: string = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('') ?? '';
+  const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+  const parsed = JSON.parse(cleaned);
+  const meals = Array.isArray(parsed.meals) ? parsed.meals : [];
+
+  return meals.map((m: Record<string, unknown>, idx: number) => {
+    const rawIngs = Array.isArray(m.ingredients) ? m.ingredients : [];
+    const ingredients = rawIngs.map((ri: Record<string, unknown>) => {
+      const grams = Math.max(5, Number(ri.grams ?? 100));
+      const nutrients: NutrientProfile = {
+        kcal: Math.max(0, Number(ri.kcal ?? 0)),
+        proteinG: Math.max(0, Number(ri.protein_g ?? 0)),
+        carbsG: Math.max(0, Number(ri.carbs_g ?? 0)),
+        fatG: Math.max(0, Number(ri.fat_g ?? 0)),
+        fiberG: Math.max(0, Number(ri.fiber_g ?? 0)),
+        micronutrients: parseMicrosRecord(ri.key_micronutrients as Record<string, unknown> | undefined),
+      };
+      return {
+        grams,
+        nutrients,
+        food: {
+          id: 0,
+          name: String(ri.name ?? 'Ingredient'),
+          category: 'AI Chef',
+          per100Unit: 'g',
+          defaultServingLabel: `${Math.round(grams)} g`,
+          defaultServingGrams: grams,
+          source: 'CUSTOM' as const,
+          nutrientsPer100: nutrients,
+        },
+      };
+    });
+    const total = ingredients.reduce((acc: NutrientProfile, i: { nutrients: NutrientProfile }) => addProfiles(acc, i.nutrients), emptyProfile());
+    const coveredGaps = params.missingNutrients
+      .map((type) => {
+        const added = amountOf(total, type);
+        const rda = Math.max(0.001, rdaFor(params.summary.targets, type));
+        const pct = (added / rda) * 100;
+        return {
+          type,
+          addedAmount: added,
+          percentOfRdaAdded: pct,
+          projectedPercentOfRda: (amountOf(params.summary.totals, type) / rda) * 100 + pct,
+        };
+      })
+      .filter((g) => g.percentOfRdaAdded >= 10)
+      .sort((a, b) => b.percentOfRdaAdded - a.percentOfRdaAdded)
+      .slice(0, 6);
+
+    return {
+      id: `ai_${Date.now()}_${idx}`,
+      title: String(m.title ?? 'AI Smart Meal'),
+      subtitle: String(m.subtitle ?? ''),
+      recommendedSlot: params.preferredSlot,
+      ingredients,
+      totalNutrients: total,
+      coveredGaps,
+      synergyNote: String(m.synergy_note ?? ''),
+      isAiGenerated: true,
+    };
+  });
+}
