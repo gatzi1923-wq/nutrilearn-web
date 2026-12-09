@@ -13,13 +13,21 @@ import type {
   NutrientType,
 } from '../domain/types';
 
-const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
+export const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/interactions';
 
-const MODEL_BY_SPEED: Record<AiSpeedMode, string> = {
-  FAST_FLASH: 'gemini-2.5-flash',
-  ULTRA_FAST_LITE: 'gemini-2.5-flash-lite',
-  DEEP_HYDROGEN: 'gemini-2.5-pro',
-};
+export function resolveModelConfig(speedMode: AiSpeedMode | string): { model: string; thinkingLevel: string } {
+  switch (speedMode) {
+    case 'ULTRA_FAST_LITE':
+    case 'ULTRA_FAST':
+      return { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' };
+    case 'DEEP_HYDROGEN':
+      return { model: 'gemini-4-hydrogen', thinkingLevel: 'medium' };
+    case 'FAST_FLASH':
+    case 'BALANCED':
+    default:
+      return { model: 'gemini-4-hydrogen', thinkingLevel: 'low' };
+  }
+}
 
 const ALIAS_TO_NUTRIENT: Record<string, NutrientType> = {};
 for (const def of NUTRIENT_DEFINITIONS) {
@@ -28,6 +36,92 @@ for (const def of NUTRIENT_DEFINITIONS) {
     ALIAS_TO_NUTRIENT[alias.toLowerCase()] = def.id;
   }
 }
+
+const CANONICAL_MICRONUTRIENTS_SCHEMA = {
+  type: 'object',
+  properties: Object.fromEntries(
+    NUTRIENT_DEFINITIONS.map((def) => [def.aliases[0], { type: 'number' }])
+  ),
+};
+
+const MEAL_VISION_SCHEMA = {
+  type: 'object',
+  properties: {
+    meal_title: { type: 'string' },
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          estimated_grams: { type: 'number' },
+          confidence: { type: 'number' },
+          kcal: { type: 'number' },
+          protein_g: { type: 'number' },
+          carbs_g: { type: 'number' },
+          fat_g: { type: 'number' },
+          fiber_g: { type: 'number' },
+          key_micronutrients: CANONICAL_MICRONUTRIENTS_SCHEMA,
+        },
+        required: [
+          'name',
+          'estimated_grams',
+          'confidence',
+          'kcal',
+          'protein_g',
+          'carbs_g',
+          'fat_g',
+          'key_micronutrients',
+        ],
+      },
+    },
+  },
+  required: ['meal_title', 'items'],
+};
+
+const AI_CHEF_SCHEMA = {
+  type: 'object',
+  properties: {
+    meals: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          subtitle: { type: 'string' },
+          synergy_note: { type: 'string' },
+          ingredients: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                grams: { type: 'number' },
+                kcal: { type: 'number' },
+                protein_g: { type: 'number' },
+                carbs_g: { type: 'number' },
+                fat_g: { type: 'number' },
+                fiber_g: { type: 'number' },
+                key_micronutrients: CANONICAL_MICRONUTRIENTS_SCHEMA,
+              },
+              required: [
+                'name',
+                'grams',
+                'kcal',
+                'protein_g',
+                'carbs_g',
+                'fat_g',
+                'key_micronutrients',
+              ],
+            },
+          },
+        },
+        required: ['title', 'subtitle', 'synergy_note', 'ingredients'],
+      },
+    },
+  },
+  required: ['meals'],
+};
 
 export function buildVisionUserPrompt(language: AppLanguage, userContext = ''): string {
   const cleaned = userContext.trim();
@@ -40,10 +134,93 @@ export function buildVisionUserPrompt(language: AppLanguage, userContext = ''): 
 }
 
 const VISION_SYSTEM_PROMPT = `You are a clinical nutritionist and food-vision analyst.
-Inspect the meal photo carefully and return ONLY valid JSON matching:
-{"meal_title": string, "items": [{"name": string, "estimated_grams": number, "confidence": number, "kcal": number, "protein_g": number, "carbs_g": number, "fat_g": number, "fiber_g": number, "key_micronutrients": { [canonical_key]: number }}]}
-If the user provides an optional description or context note (e.g. naming a soup, stew, smoothie, sauce, milk type, or cooking oil), treat it as authoritative guidance for identifying visually ambiguous or blended ingredients while estimating portion sizes from the photo.
-Use canonical micronutrient keys: vitamin_a_mcg, vitamin_b1_mg, vitamin_b2_mg, vitamin_b3_mg, vitamin_b5_mg, vitamin_b6_mg, vitamin_b7_mcg, vitamin_b9_mcg, vitamin_b12_mcg, vitamin_c_mg, vitamin_d_mcg, vitamin_e_mg, vitamin_k_mcg, calcium_mg, phosphorus_mg, potassium_mg, sodium_mg, magnesium_mg, iron_mg, zinc_mg, iodine_mcg, selenium_mcg, copper_mg, manganese_mg.`;
+Inspect the meal photo carefully and return ONLY valid JSON matching the schema.
+If the user provides an optional description or context note (e.g. naming a soup, stew, smoothie, sauce, milk type, or cooking oil), treat it as authoritative guidance for identifying visually ambiguous or blended ingredients while still estimating realistic portion sizes from the photo.
+Use canonical micronutrient keys: vitamin_a_mcg, vitamin_b1_mg, vitamin_b2_mg, vitamin_b3_mg, vitamin_b5_mg, vitamin_b6_mg, vitamin_b7_mcg, vitamin_b9_mcg, vitamin_b12_mcg, vitamin_c_mg, vitamin_d_mcg, vitamin_e_mg, vitamin_k_mcg, calcium_mg, phosphorus_mg, potassium_mg, sodium_mg, magnesium_mg, iron_mg, zinc_mg, iodine_mcg, selenium_mcg, copper_mg, manganese_mg.
+Do not wrap JSON in markdown fences or include prose.`;
+
+const CHEF_SYSTEM_PROMPT = `You are a clinical nutritionist and culinary chef.
+Return ONLY valid JSON matching the schema with 3 complete, realistic, delicious whole-food meals tailored to fill the user's missing micronutrients while strictly avoiding any high/upper-limit nutrients.
+Use canonical micronutrient keys matching the schema. Do not include markdown fences or prose.`;
+
+interface InteractionContentBlock {
+  type: 'text' | 'image';
+  text?: string;
+  data?: string;
+  mime_type?: string;
+}
+
+interface InteractionResponse {
+  steps?: Array<{ type?: string; content?: InteractionContentBlock[] }>;
+  outputs?: InteractionContentBlock[];
+}
+
+export function extractInteractionOutputText(response: InteractionResponse): string {
+  const steps = response.steps ?? [];
+  const modelStep = [...steps].reverse().find((s) => s.type === 'model_output');
+  if (modelStep?.content?.length) {
+    const text = modelStep.content
+      .filter((b) => b.type === 'text' && typeof b.text === 'string' && b.text.trim().length > 0)
+      .map((b) => b.text!)
+      .join('')
+      .trim();
+    if (text) return text;
+  }
+  const outputs = response.outputs ?? [];
+  const fallback = outputs
+    .filter((b) => b.type === 'text' && typeof b.text === 'string')
+    .map((b) => b.text!)
+    .join('')
+    .trim();
+  return fallback;
+}
+
+async function callGeminiInteractions(params: {
+  apiKey: string;
+  speedMode: AiSpeedMode;
+  systemInstruction: string;
+  content: InteractionContentBlock[];
+  schema: Record<string, unknown>;
+}): Promise<{ rawText: string; modelUsed: string }> {
+  const { model, thinkingLevel } = resolveModelConfig(params.speedMode);
+  const res = await fetch(GEMINI_INTERACTIONS_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': params.apiKey.trim(),
+    },
+    body: JSON.stringify({
+      model,
+      store: false,
+      system_instruction: params.systemInstruction,
+      input: [
+        {
+          type: 'user_input',
+          content: params.content,
+        },
+      ],
+      generation_config: {
+        thinking_level: thinkingLevel,
+      },
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: params.schema,
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    const m = errText.match(/"message"\s*:\s*"([^"]+)"/);
+    throw new Error(m ? `Gemini API (${res.status}): ${m[1]}` : `Gemini API error (${res.status})`);
+  }
+
+  const data = (await res.json()) as InteractionResponse;
+  const rawText = extractInteractionOutputText(data);
+  if (!rawText) throw new Error('Gemini returned an empty response. Please try again.');
+  return { rawText, modelUsed: `${model} (${thinkingLevel})` };
+}
 
 function parseMicrosRecord(raw: Record<string, unknown> | undefined): Partial<Record<NutrientType, number>> {
   const out: Partial<Record<NutrientType, number>> = {};
@@ -159,38 +336,18 @@ export async function analyzeMealPhotoWithGemini(params: {
     return getDemoVisionAnalysis(params.language, dataUrl);
   }
 
-  const model = MODEL_BY_SPEED[params.speedMode] ?? 'gemini-2.5-flash';
   const prompt = buildVisionUserPrompt(params.language, params.userContext);
-
-  const res = await fetch(`${GEMINI_ENDPOINT}/${model}:generateContent?key=${encodeURIComponent(key)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: VISION_SYSTEM_PROMPT }] },
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { text: prompt },
-            { inlineData: { mimeType: 'image/jpeg', data: base64 } },
-          ],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.2,
-      },
-    }),
+  const { rawText, modelUsed } = await callGeminiInteractions({
+    apiKey: key,
+    speedMode: params.speedMode,
+    systemInstruction: VISION_SYSTEM_PROMPT,
+    content: [
+      { type: 'text', text: prompt },
+      { type: 'image', data: base64, mime_type: 'image/jpeg' },
+    ],
+    schema: MEAL_VISION_SCHEMA,
   });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    const m = errText.match(/"message"\s*:\s*"([^"]+)"/);
-    throw new Error(m ? `Gemini API (${res.status}): ${m[1]}` : `Gemini API error (${res.status})`);
-  }
-
-  const json = await res.json();
-  const rawText: string = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('') ?? '';
   const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
   const parsed = JSON.parse(cleaned);
 
@@ -220,7 +377,7 @@ export async function analyzeMealPhotoWithGemini(params: {
     mealTitle: String(parsed.meal_title ?? 'Analyzed Meal'),
     items,
     photoUri: dataUrl,
-    modelUsed: model,
+    modelUsed,
     isDemo: false,
   };
 }
@@ -237,7 +394,6 @@ export async function generateAiChefMeals(params: {
 }): Promise<CompleteMealSuggestion[]> {
   const key = params.apiKey.trim();
   if (!key) throw new Error('Missing Gemini API key');
-  const model = MODEL_BY_SPEED[params.speedMode] ?? 'gemini-2.5-flash';
   const remKcal = Math.max(250, Math.round(params.summary.targets.kcal - params.summary.totals.kcal));
 
   const langRule =
@@ -249,27 +405,16 @@ export async function generateAiChefMeals(params: {
 Prioritize these missing micronutrients: ${params.missingNutrients.slice(0, 8).map((n) => NUTRIENT_BY_ID[n].displayName).join(', ') || 'balanced micronutrients'}.
 STRICTLY AVOID adding high amounts of: ${params.avoidedHighNutrients.map((n) => NUTRIENT_BY_ID[n].displayName).join(', ') || 'none'}.
 ${params.userNote.trim() ? `User preference: ${params.userNote.trim()}` : ''}
-${langRule}
-Return ONLY valid JSON:
-{"meals":[{"title":string,"subtitle":string,"synergy_note":string,"ingredients":[{"name":string,"grams":number,"kcal":number,"protein_g":number,"carbs_g":number,"fat_g":number,"fiber_g":number,"key_micronutrients":{[canonical_key]:number}}]}]}`;
+${langRule}`;
 
-  const res = await fetch(`${GEMINI_ENDPOINT}/${model}:generateContent?key=${encodeURIComponent(key)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      generationConfig: { responseMimeType: 'application/json', temperature: 0.4 },
-    }),
+  const { rawText } = await callGeminiInteractions({
+    apiKey: key,
+    speedMode: params.speedMode,
+    systemInstruction: CHEF_SYSTEM_PROMPT,
+    content: [{ type: 'text', text: userPrompt }],
+    schema: AI_CHEF_SCHEMA,
   });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    const m = errText.match(/"message"\s*:\s*"([^"]+)"/);
-    throw new Error(m ? `Gemini API (${res.status}): ${m[1]}` : `Gemini API error (${res.status})`);
-  }
-
-  const json = await res.json();
-  const rawText: string = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('') ?? '';
   const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
   const parsed = JSON.parse(cleaned);
   const meals = Array.isArray(parsed.meals) ? parsed.meals : [];
@@ -301,7 +446,10 @@ Return ONLY valid JSON:
         },
       };
     });
-    const total = ingredients.reduce((acc: NutrientProfile, i: { nutrients: NutrientProfile }) => addProfiles(acc, i.nutrients), emptyProfile());
+    const total = ingredients.reduce(
+      (acc: NutrientProfile, i: { nutrients: NutrientProfile }) => addProfiles(acc, i.nutrients),
+      emptyProfile()
+    );
     const coveredGaps = params.missingNutrients
       .map((type) => {
         const added = amountOf(total, type);

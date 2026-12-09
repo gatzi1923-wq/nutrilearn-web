@@ -126,9 +126,9 @@ export function localizedTheme(mode: ThemeMode, lang: AppLanguage): string {
 
 export function localizedSpeedMode(mode: AiSpeedMode, lang: AppLanguage): string {
   const map: Record<AiSpeedMode, [string, string]> = {
-    FAST_FLASH: ['Balanced Fast (Gemini 2.5 Flash)', 'Ausgewogen Schnell (Gemini 2.5 Flash)'],
-    ULTRA_FAST_LITE: ['Ultra-Fast (Gemini 2.5 Flash-Lite)', 'Ultra-Schnell (Gemini 2.5 Flash-Lite)'],
-    DEEP_HYDROGEN: ['Deep Analysis (Gemini 2.5 Pro)', 'Tiefenanalyse (Gemini 2.5 Pro)'],
+    FAST_FLASH: ['Balanced Fast (Gemini 4 Hydrogen)', 'Ausgewogen Schnell (Gemini 4 Hydrogen)'],
+    ULTRA_FAST_LITE: ['Ultra-Fast (Gemini 3.5 Flash-Lite)', 'Ultra-Schnell (Gemini 3.5 Flash-Lite)'],
+    DEEP_HYDROGEN: ['Deep Analysis (Gemini 4 Hydrogen)', 'Tiefenanalyse (Gemini 4 Hydrogen)'],
   };
   return lang === 'GERMAN' ? map[mode][1] : map[mode][0];
 }

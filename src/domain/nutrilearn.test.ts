@@ -14,7 +14,12 @@ import {
   defaultDailyTargets,
   rescaleMealEntry,
 } from './nutritionCalculator';
-import { buildVisionUserPrompt } from '../services/geminiApi';
+import {
+  buildVisionUserPrompt,
+  extractInteractionOutputText,
+  GEMINI_INTERACTIONS_URL,
+  resolveModelConfig,
+} from '../services/geminiApi';
 import { mapOffResponseToFood } from '../services/openFoodFacts';
 import type { FoodItem, MealLogEntry, NutrientProgress, NutrientType } from './types';
 
@@ -104,7 +109,17 @@ describe('NutriLearn iOS PWA Core Suite', () => {
     expect(mineralWater.nutrientsPer100.micronutrients.VITAMIN_C).toBeUndefined();
   });
 
-  it('injects optional photo context cleanly into Gemini Vision prompts in EN and DE', () => {
+  it('uses Interactions API v1 with modern Gemini 3.5 / 4 models and injects photo context', () => {
+    expect(GEMINI_INTERACTIONS_URL).toContain('/v1/interactions');
+    expect(resolveModelConfig('ULTRA_FAST_LITE')).toEqual({ model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' });
+    expect(resolveModelConfig('FAST_FLASH')).toEqual({ model: 'gemini-4-hydrogen', thinkingLevel: 'low' });
+    expect(resolveModelConfig('BALANCED')).toEqual({ model: 'gemini-4-hydrogen', thinkingLevel: 'low' });
+
+    const extracted = extractInteractionOutputText({
+      steps: [{ type: 'model_output', content: [{ type: 'text', text: '{"meals":[]}' }] }],
+    });
+    expect(extracted).toBe('{"meals":[]}');
+
     expect(buildVisionUserPrompt('ENGLISH', '   ')).not.toContain('User-provided meal context');
     const en = buildVisionUserPrompt('ENGLISH', 'This is red lentil soup');
     expect(en).toContain('User-provided meal context');
