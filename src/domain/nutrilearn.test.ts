@@ -29,6 +29,12 @@ import type { FoodItem, MealLogEntry, NutrientProgress, NutrientType } from './t
 describe('NutriLearn iOS PWA Core Suite', () => {
   it('has complete 126 seeded foods, 24 EN/DE articles, and 100% German translations', () => {
     expect(NUTRIENT_DEFINITIONS).toHaveLength(24);
+    for (const def of NUTRIENT_DEFINITIONS) {
+      expect(def.displayNameDe.length, `Unexpected long DE label for ${def.id}: ${def.displayNameDe}`).toBeLessThan(35);
+    }
+    expect(NUTRIENT_DEFINITIONS.find((n) => n.id === 'VITAMIN_B12')!.displayNameDe).toBe('Vitamin B12 (Cobalamin)');
+    expect(NUTRIENT_DEFINITIONS.find((n) => n.id === 'VITAMIN_D')!.displayNameDe).toBe('Vitamin D');
+    expect(NUTRIENT_DEFINITIONS.find((n) => n.id === 'SODIUM')!.displayNameDe).toBe('Natrium');
     expect(SEEDED_FOODS).toHaveLength(126);
     expect(ENCYCLOPEDIA_EN).toHaveLength(24);
     expect(ENCYCLOPEDIA_DE).toHaveLength(24);

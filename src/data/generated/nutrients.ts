@@ -135,7 +135,7 @@ export const NUTRIENT_DEFINITIONS: NutrientDefinition[] = [
   {
     "id": "VITAMIN_B12",
     "displayName": "Vitamin B12 (Cobalamin)",
-    "displayNameDe": "Speicherhinweis: Leberspeicher für B12 reichen Monate bis Jahre, weshalb chronisch niedrige Zufuhr zu stiller Entleerung führt.",
+    "displayNameDe": "Vitamin B12 (Cobalamin)",
     "shortCode": "B12",
     "category": "VITAMINS",
     "unit": "µg",
@@ -168,7 +168,7 @@ export const NUTRIENT_DEFINITIONS: NutrientDefinition[] = [
   {
     "id": "VITAMIN_D",
     "displayName": "Vitamin D",
-    "displayNameDe": "Hinweis zum Ernährungsmuster: Sonnenlicht bildet Vitamin D in der Haut; nur ein 25(OH)D-Bluttest bestätigt den tatsächlichen Status.",
+    "displayNameDe": "Vitamin D",
     "shortCode": "Vit D",
     "category": "VITAMINS",
     "unit": "µg",
@@ -261,7 +261,7 @@ export const NUTRIENT_DEFINITIONS: NutrientDefinition[] = [
   {
     "id": "SODIUM",
     "displayName": "Sodium",
-    "displayNameDe": "Erfassungshinweis: Koch- und Speisesalz wird oft nicht mitgetrackt; niedrige Werte bedeuten nur bei salzarmer Kost ein echtes Defizit.",
+    "displayNameDe": "Natrium",
     "shortCode": "Na",
     "category": "MINERALS_ELECTROLYTES",
     "unit": "mg",
