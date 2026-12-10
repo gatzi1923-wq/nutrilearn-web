@@ -1,6 +1,7 @@
 import { SEEDED_FOODS } from './generated/seededFoods';
 import { defaultDailyTargets } from '../domain/nutritionCalculator';
 import { enrichCachedOffline, isStaleUnenriched } from '../services/enrichmentEngine';
+import type { CloudSyncLocalMetadata } from '../services/supabaseSync';
 import type {
   DailyTargets,
   FoodItem,
@@ -147,6 +148,39 @@ export async function saveTargets(targets: DailyTargets): Promise<void> {
   const db = await openDb();
   const tx = db.transaction('meta', 'readwrite');
   tx.objectStore('meta').put({ key: 'targets', value: targets });
+  await txDone(tx);
+}
+
+export async function loadCloudSyncMetadata(): Promise<CloudSyncLocalMetadata> {
+  const db = await openDb();
+  const row = await txRequest<{ key: string; value: Partial<CloudSyncLocalMetadata> } | undefined>(
+    db.transaction('meta', 'readonly').objectStore('meta').get('cloudSyncMeta')
+  );
+  return {
+    session: row?.value?.session ?? null,
+    lastSyncedAtMillis: row?.value?.lastSyncedAtMillis ?? null,
+    profileUpdatedAtMillis: row?.value?.profileUpdatedAtMillis ?? 0,
+    mealEditTimestamps: row?.value?.mealEditTimestamps ?? {},
+    mealDeleteTombstones: row?.value?.mealDeleteTombstones ?? {},
+  };
+}
+
+export async function saveCloudSyncMetadata(meta: CloudSyncLocalMetadata): Promise<void> {
+  const cutoff = Date.now() - 60 * 24 * 60 * 60 * 1000;
+  const prune = (record: Record<string, number>) => {
+    const entries = Object.entries(record).filter(([, ts]) => ts >= cutoff);
+    return Object.fromEntries(entries.slice(-1000));
+  };
+  const db = await openDb();
+  const tx = db.transaction('meta', 'readwrite');
+  tx.objectStore('meta').put({
+    key: 'cloudSyncMeta',
+    value: {
+      ...meta,
+      mealEditTimestamps: prune(meta.mealEditTimestamps),
+      mealDeleteTombstones: prune(meta.mealDeleteTombstones),
+    },
+  });
   await txDone(tx);
 }
 

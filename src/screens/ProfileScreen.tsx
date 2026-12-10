@@ -1,5 +1,20 @@
-import React, { useRef, useState } from 'react';
-import { Download, ExternalLink, Eye, EyeOff, Globe, Key, Save, Upload } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Cloud,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Globe,
+  Key,
+  Loader2,
+  LogOut,
+  Mail,
+  RefreshCw,
+  Save,
+  Upload,
+} from 'lucide-react';
 import { TopBar } from '../components/UiPrimitives';
 import { localizedActivity, localizedGoal, localizedSex, localizedSpeedMode, localizedTheme, t } from '../domain/i18n';
 import { calculateDailyTargets } from '../domain/nutritionCalculator';
@@ -7,7 +22,22 @@ import type { ActivityLevel, AiSpeedMode, AppLanguage, BiologicalSex, NutritionG
 import { useApp } from '../state/AppContext';
 
 export const ProfileScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
-  const { profile, targets, progress, updateProfile, updateTargets, exportBackup, importBackup, showToast } = useApp();
+  const {
+    profile,
+    targets,
+    progress,
+    cloudSync,
+    signUpCloudAccount,
+    signInCloudAccount,
+    resendCloudConfirmation,
+    signOutCloudAccount,
+    syncCloudNow,
+    updateProfile,
+    updateTargets,
+    exportBackup,
+    importBackup,
+    showToast,
+  } = useApp();
   const lang = profile.language;
 
   const [name, setName] = useState(profile.name);
@@ -26,8 +56,39 @@ export const ProfileScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const [apiKey, setApiKey] = useState(profile.geminiApiKey);
   const [showKey, setShowKey] = useState(false);
 
+  const [cloudEmail, setCloudEmail] = useState('');
+  const [cloudPassword, setCloudPassword] = useState('');
+  const [showCloudPassword, setShowCloudPassword] = useState(false);
+  const [isCreateAccount, setIsCreateAccount] = useState(false);
+
+  // Keep form inputs synced when a cloud pull updates profile or targets
+  useEffect(() => {
+    setName(profile.name);
+    setAge(String(profile.age));
+    setWeight(String(profile.weightKg));
+    setHeight(String(profile.heightCm));
+    setSex(profile.biologicalSex);
+    setActivity(profile.activityLevel);
+    setGoal(profile.goal);
+  }, [profile]);
+
+  useEffect(() => {
+    setKcal(String(Math.round(targets.kcal)));
+    setProtein(String(Math.round(targets.proteinG)));
+    setCarbs(String(Math.round(targets.carbsG)));
+    setFat(String(Math.round(targets.fatG)));
+  }, [targets]);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const masteredCount = Object.values(progress).filter((p) => p.isMastered).length;
+
+  const formatSyncedTime = (ts: number | null) => {
+    if (!ts) return t(lang, 'Ready to sync', 'Bereit zum Synchronisieren');
+    const d = new Date(ts);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const formatted = `${pad(d.getDate())}.${pad(d.getMonth() + 1)}. ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return t(lang, `Last synced: ${formatted}`, `Zuletzt synchronisiert: ${formatted}`);
+  };
 
   return (
     <div className="min-h-dvh pb-24">
@@ -44,6 +105,248 @@ export const ProfileScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           </div>
           <img src="./apple-touch-icon.png" alt="NutriLearn" className="w-11 h-11 rounded-2xl shadow-sm" />
         </section>
+
+        {/* Cloud Account & Multi-Device Sync (same Supabase account as Android) */}
+        {cloudSync.isConfigured && (
+          <section className="p-4 rounded-3xl bg-white dark:bg-[#16201b] border border-slate-200/70 dark:border-slate-800 space-y-3">
+            <div className="flex items-center gap-2 font-bold text-sm">
+              {cloudSync.isSignedIn ? (
+                <CheckCircle2 className="w-4 h-4 text-nutri-600" />
+              ) : (
+                <Cloud className="w-4 h-4 text-nutri-600" />
+              )}
+              {t(lang, 'Cloud Account & Multi-Device Sync', 'Cloud-Konto & Geräte-Synchronisierung')}
+            </div>
+
+            {cloudSync.isSignedIn ? (
+              <>
+                <div className="text-xs font-bold text-nutri-700 dark:text-nutri-300">
+                  {t(lang, `Signed in as ${cloudSync.userEmail ?? ''}`, `Angemeldet als ${cloudSync.userEmail ?? ''}`)}
+                </div>
+                <div className="text-xs text-slate-500">
+                  {cloudSync.isSyncing
+                    ? t(lang, 'Syncing meals, foods & targets...', 'Synchronisiere Mahlzeiten, Lebensmittel & Ziele...')
+                    : formatSyncedTime(cloudSync.lastSyncedAtMillis)}
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  {t(
+                    lang,
+                    'Syncs automatically across Android and iOS/Web devices signed into this account. Your Gemini API key stays strictly local on each device.',
+                    'Synchronisiert automatisch zwischen Android- und iOS/Web-Geräten dieses Kontos. Dein Gemini API-Schlüssel bleibt streng lokal auf jedem Gerät.'
+                  )}
+                </p>
+                {cloudSync.lastError && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 text-xs">
+                    {cloudSync.lastError}
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    disabled={cloudSync.isSyncing}
+                    onClick={async () => {
+                      try {
+                        const summary = await syncCloudNow();
+                        const total = summary.mealsPulled + summary.mealsPushed + summary.mealsDeleted + summary.foodsSynced;
+                        showToast(
+                          total === 0
+                            ? t(lang, 'Already up to date!', 'Alles bereits aktuell!')
+                            : t(
+                                lang,
+                                `Synced! ${summary.mealsPulled} pulled, ${summary.mealsPushed} uploaded.`,
+                                `Synchronisiert! ${summary.mealsPulled} geladen, ${summary.mealsPushed} hochgeladen.`
+                              )
+                        );
+                      } catch {
+                        // error shown inline
+                      }
+                    }}
+                    className="py-2.5 rounded-xl bg-nutri-500 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    {cloudSync.isSyncing ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-4 h-4" />
+                    )}
+                    {t(lang, 'Sync Now', 'Synchronisieren')}
+                  </button>
+                  <button
+                    disabled={cloudSync.isSyncing}
+                    onClick={async () => {
+                      await signOutCloudAccount();
+                      showToast(
+                        t(
+                          lang,
+                          'Signed out (local meals stay safely on this device).',
+                          'Abgemeldet (lokale Mahlzeiten bleiben auf diesem Gerät).'
+                        )
+                      );
+                    }}
+                    className="py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    {t(lang, 'Sign Out', 'Abmelden')}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-slate-500">
+                  {t(
+                    lang,
+                    'Sign in with the same NutriLearn account as your Android phone (or create a free account) to sync meals, scanned products, and targets automatically.',
+                    'Melde dich mit demselben NutriLearn-Konto wie auf deinem Android-Handy an (oder erstelle ein kostenloses Konto), um Mahlzeiten, gescannte Produkte und Ziele automatisch zu synchronisieren.'
+                  )}
+                </p>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsCreateAccount(false)}
+                    className={`py-2 rounded-xl text-xs font-bold border ${
+                      !isCreateAccount
+                        ? 'bg-nutri-500 text-white border-nutri-500'
+                        : 'border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {t(lang, 'Sign In', 'Anmelden')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsCreateAccount(true)}
+                    className={`py-2 rounded-xl text-xs font-bold border ${
+                      isCreateAccount
+                        ? 'bg-nutri-500 text-white border-nutri-500'
+                        : 'border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {t(lang, 'Create Account', 'Konto erstellen')}
+                  </button>
+                </div>
+
+                {cloudSync.pendingEmailConfirmation && (
+                  <div className="p-3 rounded-2xl bg-nutri-50 dark:bg-nutri-900/40 border border-nutri-200 dark:border-nutri-800 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-nutri-800 dark:text-nutri-200">
+                      <Mail className="w-4 h-4" />
+                      {t(lang, 'Confirm your email', 'E-Mail bestätigen')}
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      {t(
+                        lang,
+                        `We sent a confirmation link to ${cloudSync.pendingEmailConfirmation}. Tap the link in your inbox, then sign in below.`,
+                        `Wir haben einen Bestätigungslink an ${cloudSync.pendingEmailConfirmation} gesendet. Klicke auf den Link im Postfach und melde dich danach unten an.`
+                      )}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={cloudSync.isSyncing}
+                      onClick={async () => {
+                        try {
+                          await resendCloudConfirmation(cloudSync.pendingEmailConfirmation!);
+                          showToast(
+                            t(
+                              lang,
+                              'Confirmation email re-sent! Check your inbox.',
+                              'Bestätigungs-E-Mail erneut gesendet! Prüfe dein Postfach.'
+                            )
+                          );
+                        } catch {
+                          // error shown inline
+                        }
+                      }}
+                      className="text-xs font-bold text-nutri-700 dark:text-nutri-300 underline"
+                    >
+                      {t(lang, 'Resend confirmation email', 'Bestätigungs-E-Mail erneut senden')}
+                    </button>
+                  </div>
+                )}
+
+                {cloudSync.lastError && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 text-xs">
+                    {cloudSync.lastError}
+                  </div>
+                )}
+
+                <input
+                  type="email"
+                  autoComplete="email"
+                  value={cloudEmail}
+                  onChange={(e) => setCloudEmail(e.target.value)}
+                  disabled={cloudSync.isSyncing}
+                  placeholder={t(lang, 'Email address', 'E-Mail-Adresse')}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xs"
+                />
+
+                <div className="relative">
+                  <input
+                    type={showCloudPassword ? 'text' : 'password'}
+                    autoComplete={isCreateAccount ? 'new-password' : 'current-password'}
+                    value={cloudPassword}
+                    onChange={(e) => setCloudPassword(e.target.value)}
+                    disabled={cloudSync.isSyncing}
+                    placeholder={
+                      isCreateAccount
+                        ? t(lang, 'Password (min. 6 characters)', 'Passwort (mind. 6 Zeichen)')
+                        : t(lang, 'Password', 'Passwort')
+                    }
+                    className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCloudPassword((s) => !s)}
+                    className="absolute right-2.5 top-2.5 text-slate-400"
+                  >
+                    {showCloudPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                <button
+                  disabled={cloudSync.isSyncing || !cloudEmail.trim() || cloudPassword.length < 6}
+                  onClick={async () => {
+                    try {
+                      if (isCreateAccount) {
+                        const outcome = await signUpCloudAccount(cloudEmail, cloudPassword);
+                        if (outcome.type === 'CONFIRMATION_EMAIL_SENT') {
+                          showToast(
+                            t(
+                              lang,
+                              `Confirmation email sent to ${outcome.email}!`,
+                              `Bestätigungs-E-Mail an ${outcome.email} gesendet!`
+                            )
+                          );
+                        } else {
+                          showToast(
+                            t(
+                              lang,
+                              `Account created & synced (${outcome.summary.mealsPushed} meals uploaded)!`,
+                              `Konto erstellt & synchronisiert (${outcome.summary.mealsPushed} Mahlzeiten hochgeladen)!`
+                            )
+                          );
+                        }
+                      } else {
+                        const summary = await signInCloudAccount(cloudEmail, cloudPassword);
+                        showToast(
+                          t(
+                            lang,
+                            `Signed in & synced! ${summary.mealsPulled} pulled, ${summary.mealsPushed} uploaded.`,
+                            `Angemeldet & synchronisiert! ${summary.mealsPulled} geladen, ${summary.mealsPushed} hochgeladen.`
+                          )
+                        );
+                      }
+                    } catch {
+                      // error shown inline
+                    }
+                  }}
+                  className="w-full py-2.5 rounded-xl bg-nutri-500 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  {cloudSync.isSyncing && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {isCreateAccount
+                    ? t(lang, 'Create Account', 'Konto erstellen')
+                    : t(lang, 'Sign In & Sync', 'Anmelden & Synchronisieren')}
+                </button>
+              </>
+            )}
+          </section>
+        )}
 
         {/* Language & Theme */}
         <section className="p-4 rounded-3xl bg-white dark:bg-[#16201b] border border-slate-200/70 dark:border-slate-800 space-y-3">

@@ -27,6 +27,14 @@ import {
   TEXT_ONLY_SYSTEM_PROMPT,
 } from '../services/geminiApi';
 import { mapOffResponseToFood } from '../services/openFoodFacts';
+import {
+  foodSyncKey,
+  mealClientKey,
+  planFoodSync,
+  planLearningProgressSync,
+  planMealSync,
+  planProfileSync,
+} from '../services/supabaseSync';
 import type { FoodItem, MealLogEntry, NutrientProgress, NutrientType } from './types';
 
 describe('NutriLearn iOS PWA Core Suite', () => {
@@ -326,5 +334,177 @@ describe('NutriLearn iOS PWA Core Suite', () => {
     );
     expect(mergeDictatedText('Red lentil soup ', 'and orange juice')).toBe('Red lentil soup and orange juice');
     expect(mergeDictatedText('Existing note', '   ')).toBe('Existing note');
+  });
+
+  it('merges cross-platform Android <-> Web Supabase sync meals, edits, tombstones, foods, mastery & keeps Gemini key private', () => {
+    const uid = 'user-uuid-123';
+    const localOnly: MealLogEntry = {
+      id: 1,
+      epochDay: 20100,
+      loggedAtMillis: 1_000_000,
+      mealSlot: 'BREAKFAST',
+      foodName: 'Oats with Banana',
+      gramsOrMl: 250,
+      unit: 'g',
+      nutrients: { kcal: 320, proteinG: 10, carbsG: 55, fatG: 6, fiberG: 8, micronutrients: {} },
+    };
+    const editedRemotelyLocal: MealLogEntry = {
+      id: 2,
+      epochDay: 20100,
+      loggedAtMillis: 2_000_000,
+      mealSlot: 'LUNCH',
+      foodName: 'Salmon Bowl',
+      gramsOrMl: 200,
+      unit: 'g',
+      photoUri: 'data:image/jpeg;base64,local',
+      nutrients: { kcal: 450, proteinG: 35, carbsG: 30, fatG: 20, fiberG: 4, micronutrients: {} },
+    };
+    const deletedRemotelyLocal: MealLogEntry = {
+      id: 3,
+      epochDay: 20100,
+      loggedAtMillis: 3_000_000,
+      mealSlot: 'SNACK',
+      foodName: 'Old Cookie',
+      gramsOrMl: 40,
+      unit: 'g',
+      nutrients: { kcal: 190, proteinG: 2, carbsG: 25, fatG: 9, fiberG: 1, micronutrients: {} },
+    };
+
+    const mealPlan = planMealSync({
+      userId: uid,
+      localMeals: [localOnly, editedRemotelyLocal, deletedRemotelyLocal],
+      remoteMeals: [
+        {
+          user_id: uid,
+          client_key: mealClientKey(20100, 4_000_000),
+          epoch_day: 20100,
+          logged_at_millis: 4_000_000,
+          meal_slot: 'DINNER',
+          food_name: 'Lentil Soup',
+          grams_or_ml: 350,
+          unit: 'g',
+          mix_summary: null,
+          nutrients_json: { kcal: 290, proteinG: 17, carbsG: 42, fatG: 5, fiberG: 11, micronutrients: {} },
+          updated_at_millis: 4_000_000,
+          deleted_at_millis: null,
+        },
+        {
+          user_id: uid,
+          client_key: mealClientKey(20100, 2_000_000),
+          epoch_day: 20100,
+          logged_at_millis: 2_000_000,
+          meal_slot: 'DINNER',
+          food_name: 'Salmon Bowl',
+          grams_or_ml: 300,
+          unit: 'g',
+          mix_summary: null,
+          nutrients_json: { kcal: 675, proteinG: 52, carbsG: 45, fatG: 30, fiberG: 6, micronutrients: {} },
+          updated_at_millis: 5_000_000,
+          deleted_at_millis: null,
+        },
+        {
+          user_id: uid,
+          client_key: mealClientKey(20100, 3_000_000),
+          epoch_day: 20100,
+          logged_at_millis: 3_000_000,
+          meal_slot: 'SNACK',
+          food_name: 'Old Cookie',
+          grams_or_ml: 40,
+          unit: 'g',
+          mix_summary: null,
+          nutrients_json: { kcal: 190, proteinG: 2, carbsG: 25, fatG: 9, fiberG: 1, micronutrients: {} },
+          updated_at_millis: 6_000_000,
+          deleted_at_millis: 6_000_000,
+        },
+        {
+          user_id: uid,
+          client_key: mealClientKey(20100, 5_000_000),
+          epoch_day: 20100,
+          logged_at_millis: 5_000_000,
+          meal_slot: 'SNACK',
+          food_name: 'Deleted Locally Apple',
+          grams_or_ml: 150,
+          unit: 'g',
+          mix_summary: null,
+          nutrients_json: { kcal: 78, proteinG: 0.4, carbsG: 21, fatG: 0.3, fiberG: 3.6, micronutrients: {} },
+          updated_at_millis: 5_000_000,
+          deleted_at_millis: null,
+        },
+      ],
+      localEditTimestamps: {},
+      localDeleteTombstones: { [mealClientKey(20100, 5_000_000)]: 7_000_000 },
+    });
+
+    expect(mealPlan.toInsertLocally.map((m) => m.foodName)).toEqual(['Lentil Soup']);
+    expect(mealPlan.toUpdateLocally).toHaveLength(1);
+    expect(mealPlan.toUpdateLocally[0].gramsOrMl).toBe(300);
+    expect(mealPlan.toUpdateLocally[0].photoUri).toBe('data:image/jpeg;base64,local');
+    expect(mealPlan.toDeleteLocalIds).toEqual([3]);
+    expect(mealPlan.toPushRemotely.find((r) => r.client_key === mealClientKey(20100, 1_000_000))?.deleted_at_millis).toBeNull();
+    expect(mealPlan.toPushRemotely.find((r) => r.client_key === mealClientKey(20100, 5_000_000))?.deleted_at_millis).toBe(
+      7_000_000
+    );
+
+    const foodPlan = planFoodSync({
+      userId: uid,
+      localFoods: [
+        { ...SEEDED_FOODS[0], id: 1 },
+        {
+          id: 2,
+          name: 'Bio Kokoswasser',
+          category: 'Scanned Products',
+          per100Unit: 'ml',
+          defaultServingLabel: '250 ml',
+          defaultServingGrams: 250,
+          barcode: '4008400999001',
+          source: 'OPEN_FOOD_FACTS',
+          nutrientsPer100: { kcal: 19, proteinG: 0, carbsG: 4.2, fatG: 0, fiberG: 0, micronutrients: {} },
+        },
+      ],
+      remoteFoods: [],
+      nowMillis: 2000,
+    });
+    expect(foodPlan.toPushRemotely.map((f) => f.food_key)).toEqual([
+      foodSyncKey({ barcode: '4008400999001', source: 'OPEN_FOOD_FACTS', name: 'Bio Kokoswasser' }),
+    ]);
+
+    const progressPlan = planLearningProgressSync({
+      userId: uid,
+      localProgress: {
+        VITAMIN_D: { type: 'VITAMIN_D', isMastered: true, lastReviewedAtMillis: 500 },
+      } as Record<NutrientType, NutrientProgress>,
+      remoteProgress: [{ user_id: uid, nutrient_type: 'IRON', is_mastered: true, last_reviewed_at_millis: 900 }],
+    });
+    expect(progressPlan.toUpsertLocally.some((p) => p.type === 'IRON' && p.isMastered)).toBe(true);
+    expect(progressPlan.toPushRemotely.some((p) => p.nutrient_type === 'VITAMIN_D' && p.is_mastered)).toBe(true);
+
+    const profilePush = planProfileSync({
+      userId: uid,
+      localProfile: { ...DEFAULT_USER_PROFILE, name: 'Matti', geminiApiKey: 'AIzaSecretLocalKey123' },
+      localTargets: defaultDailyTargets('MALE'),
+      localProfileUpdatedAtMillis: 1000,
+      remoteProfile: null,
+      nowMillis: 1000,
+    });
+    expect(JSON.stringify(profilePush.pushToRemote)).not.toContain('AIzaSecretLocalKey123');
+    expect(profilePush.pushToRemote?.profile_json.aiSpeedMode).toBe('BALANCED');
+
+    const profilePull = planProfileSync({
+      userId: uid,
+      localProfile: { ...DEFAULT_USER_PROFILE, name: 'Old', geminiApiKey: 'AIzaSecretLocalKey123' },
+      localTargets: defaultDailyTargets('MALE'),
+      localProfileUpdatedAtMillis: 1000,
+      remoteProfile: {
+        user_id: uid,
+        profile_json: { name: 'Matti Android', language: 'GERMAN', aiSpeedMode: 'ULTRA_FAST' },
+        targets_json: { ...defaultDailyTargets('MALE'), kcal: 2700 },
+        updated_at_millis: 5000,
+      },
+      nowMillis: 6000,
+    });
+    expect(profilePull.applyRemoteProfile?.name).toBe('Matti Android');
+    expect(profilePull.applyRemoteProfile?.geminiApiKey).toBe('AIzaSecretLocalKey123');
+    expect(profilePull.applyRemoteProfile?.aiSpeedMode).toBe('ULTRA_FAST_LITE');
+    expect(profilePull.applyRemoteTargets?.kcal).toBe(2700);
   });
 });
