@@ -101,6 +101,8 @@ export interface UserProfile {
   geminiApiKey: string;
   aiSpeedMode: AiSpeedMode;
   forceDemoVision: boolean;
+  addActiveBurnToTarget?: boolean;
+  showHealthCardOnToday?: boolean;
   onboardingCompleted: boolean;
 }
 
@@ -264,6 +266,27 @@ export interface MealVisionAnalysis {
   photoUri?: string | null;
   modelUsed: string;
   isDemo: boolean;
+}
+
+export interface DailyHealthActivity {
+  epochDay: number;
+  totalCaloriesBurnedKcal: number | null;
+  activeCaloriesBurnedKcal: number | null;
+  steps: number | null;
+  exerciseMinutes: number | null;
+  source?: string | null;
+  updatedAtMillis?: number;
+}
+
+export type EnergyBalanceTone = 'ON_TRACK' | 'SLIGHT_DRIFT' | 'OFF_TARGET';
+
+export interface DailyEnergyBalance {
+  eatenKcal: number;
+  burnedKcal: number | null;
+  activeBurnKcal: number | null;
+  isTotalBurn: boolean;
+  netBalanceKcal: number | null;
+  tone: EnergyBalanceTone;
 }
 
 export interface NutriLearnBackupPayload {

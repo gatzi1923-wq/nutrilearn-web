@@ -5,6 +5,13 @@ import { NUTRIENT_DEFINITIONS } from '../data/generated/nutrients';
 import { CATEGORIES_DE, FOOD_NAMES_DE, SEEDED_FOODS } from '../data/generated/seededFoods';
 import { buildBackupJson, DEFAULT_USER_PROFILE, parseBackupJson } from '../data/db';
 import { matchesBilingualQuery } from './i18n';
+import {
+  buildAppleHealthPushShortcutUrl,
+  buildHealthNutritionPayload,
+  computeEnergyBalance,
+  effectiveCalorieTarget,
+  parseHealthQueryParams,
+} from './healthBalance';
 import { analyzeLongTerm } from './longTermAnalyzer';
 import { suggestCompleteMeals } from './mealSuggestionEngine';
 import {
@@ -506,5 +513,45 @@ describe('NutriLearn iOS PWA Core Suite', () => {
     expect(profilePull.applyRemoteProfile?.geminiApiKey).toBe('AIzaSecretLocalKey123');
     expect(profilePull.applyRemoteProfile?.aiSpeedMode).toBe('ULTRA_FAST_LITE');
     expect(profilePull.applyRemoteTargets?.kcal).toBe(2700);
+  });
+
+  it('parses universal Apple Health / Mi Fitness / Google Fit URL params and computes comparison-only energy balance', () => {
+    const parsedApple = parseHealthQueryParams(
+      '?hc_active=480&hc_resting=1780&hc_steps=8420&hc_workout=45&hc_source=Apple%20Health&hc_day=2026-12-10',
+      20000
+    )!;
+    expect(parsedApple).not.toBeNull();
+    expect(parsedApple.totalCaloriesBurnedKcal).toBe(2260);
+    expect(parsedApple.activeCaloriesBurnedKcal).toBe(480);
+    expect(parsedApple.steps).toBe(8420);
+    expect(parsedApple.exerciseMinutes).toBe(45);
+    expect(parsedApple.source).toBe('Apple Health');
+
+    const parsedMiFitness = parseHealthQueryParams('?hc_active=520&hc_steps=7100&hc_source=Mi+Fitness', 20100)!;
+    expect(parsedMiFitness.totalCaloriesBurnedKcal).toBeNull();
+    expect(parsedMiFitness.activeCaloriesBurnedKcal).toBe(520);
+    expect(parsedMiFitness.source).toBe('Mi Fitness');
+
+    const loseBalance = computeEnergyBalance(1860, parsedApple, 'LOSE');
+    expect(loseBalance.isTotalBurn).toBe(true);
+    expect(loseBalance.netBalanceKcal).toBe(-400);
+    expect(loseBalance.tone).toBe('ON_TRACK');
+
+    const activeOnlyBalance = computeEnergyBalance(1800, parsedMiFitness, 'MAINTAIN');
+    expect(activeOnlyBalance.isTotalBurn).toBe(false);
+    expect(activeOnlyBalance.burnedKcal).toBe(520);
+
+    expect(effectiveCalorieTarget(2100, parsedApple, false)).toBe(2100);
+    expect(effectiveCalorieTarget(2100, parsedApple, true)).toBe(2580);
+
+    const payload = buildHealthNutritionPayload(
+      { kcal: 1850.4, proteinG: 120.2, carbsG: 210.6, fatG: 62.1, fiberG: 28.4, micronutrients: {} },
+      20797
+    );
+    expect(payload.kcal).toBe(1850);
+    expect(payload.proteinG).toBe(120.2);
+    expect(buildAppleHealthPushShortcutUrl({ kcal: 1850, proteinG: 120, carbsG: 210, fatG: 62, fiberG: 28, micronutrients: {} }, 20797)).toContain(
+      'shortcuts://run-shortcut?name=NutriLearn%20Log%20to%20Health'
+    );
   });
 });

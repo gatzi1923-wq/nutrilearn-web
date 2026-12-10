@@ -6,19 +6,24 @@ import {
   insertFood,
   insertMealLogs,
   loadCloudSyncMetadata,
+  loadDailyActivities,
   loadInitialState,
   parseBackupJson,
   saveCloudSyncMetadata,
+  saveDailyActivity,
   saveNutrientProgress,
   saveProfile,
   saveTargets,
   updateMealLog,
 } from '../data/db';
+import { computeEnergyBalance, effectiveCalorieTarget, parseHealthQueryParams } from '../domain/healthBalance';
 import { t } from '../domain/i18n';
 import { analyzeLongTerm } from '../domain/longTermAnalyzer';
 import { suggestCompleteMeals } from '../domain/mealSuggestionEngine';
 import { aggregateDay, defaultDailyTargets, todayEpochDay } from '../domain/nutritionCalculator';
 import type {
+  DailyEnergyBalance,
+  DailyHealthActivity,
   DailyNutritionSummary,
   DailyTargets,
   FoodItem,
@@ -65,6 +70,9 @@ interface AppContextValue {
   selectedEpochDay: number;
   setSelectedEpochDay: (day: number) => void;
   daySummary: DailyNutritionSummary;
+  selectedDayActivity: DailyHealthActivity | null;
+  selectedDayBalance: DailyEnergyBalance;
+  saveActivityForDay: (activity: DailyHealthActivity) => Promise<void>;
   chronicShortfalls14d: LongTermNutritionReport;
   getLongTermReport: (window: TrendWindow) => LongTermNutritionReport;
   mealSuggestions: MealSuggestionResult;
@@ -99,6 +107,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [profile, setProfile] = useState<UserProfile>(DEFAULT_USER_PROFILE);
   const [targets, setTargets] = useState<DailyTargets>(defaultDailyTargets('MALE'));
+  const [dailyActivities, setDailyActivities] = useState<Record<number, DailyHealthActivity>>({});
   const [selectedEpochDay, setSelectedEpochDay] = useState<number>(todayEpochDay);
   const [toast, setToast] = useState<string | null>(null);
   const [cloudSync, setCloudSync] = useState<CloudSyncState>({
@@ -127,12 +136,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [toast]);
 
   const reloadAll = useCallback(async () => {
-    const state = await loadInitialState();
+    const [state, activities] = await Promise.all([loadInitialState(), loadDailyActivities()]);
     setFoods(state.foods);
     setMealLogs(state.mealLogs);
     setProgress(state.progress);
     setProfile(state.profile);
     setTargets(state.targets);
+    setDailyActivities(activities);
     setReady(true);
     return state;
   }, []);
@@ -314,6 +324,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const initialState = await reloadAll();
       if (cancelled) return;
 
+      // Universal Health App URL bridge (Apple Shortcuts / Mi Fitness / Google Fit / Tasker / IFTTT)
+      if (window.location.search) {
+        const importedActivity = parseHealthQueryParams(window.location.search, todayEpochDay());
+        if (importedActivity) {
+          const updatedActivities = await saveDailyActivity(importedActivity);
+          setDailyActivities(updatedActivities);
+          setSelectedEpochDay(importedActivity.epochDay);
+          // Clean query string while keeping path & hash intact
+          window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+          showToast(
+            t(
+              initialState.profile.language,
+              `Synced activity from ${importedActivity.source ?? 'Health App'}!`,
+              `Aktivität aus ${importedActivity.source ?? 'Health-App'} synchronisiert!`
+            )
+          );
+        }
+      }
+
       let meta = await loadCloudSyncMetadata();
 
       // Handle email confirmation redirect (`#access_token=...&refresh_token=...&type=signup`)
@@ -410,15 +439,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => mq.removeEventListener('change', apply);
   }, [profile.themeMode]);
 
+  const selectedDayActivity = useMemo(
+    () => dailyActivities[selectedEpochDay] ?? null,
+    [dailyActivities, selectedEpochDay]
+  );
+
   const dayEntries = useMemo(
     () => mealLogs.filter((e) => e.epochDay === selectedEpochDay),
     [mealLogs, selectedEpochDay]
   );
 
+  const effectiveTargets = useMemo(() => {
+    const adjKcal = effectiveCalorieTarget(
+      targets.kcal,
+      selectedDayActivity,
+      Boolean(profile.addActiveBurnToTarget)
+    );
+    return adjKcal !== targets.kcal ? { ...targets, kcal: adjKcal } : targets;
+  }, [targets, selectedDayActivity, profile.addActiveBurnToTarget]);
+
   const daySummary = useMemo(
-    () => aggregateDay(selectedEpochDay, dayEntries, targets),
-    [selectedEpochDay, dayEntries, targets]
+    () => aggregateDay(selectedEpochDay, dayEntries, effectiveTargets),
+    [selectedEpochDay, dayEntries, effectiveTargets]
   );
+
+  const selectedDayBalance = useMemo(
+    () => computeEnergyBalance(daySummary.totals.kcal, selectedDayActivity, profile.goal),
+    [daySummary.totals.kcal, selectedDayActivity, profile.goal]
+  );
+
+  const saveActivityForDay = useCallback(async (activity: DailyHealthActivity) => {
+    const updated = await saveDailyActivity(activity);
+    setDailyActivities(updated);
+  }, []);
 
   const getLongTermReport = useCallback(
     (windowDays: TrendWindow) => analyzeLongTerm(mealLogs, targets, todayEpochDay(), windowDays),
@@ -736,6 +789,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       selectedEpochDay,
       setSelectedEpochDay,
       daySummary,
+      selectedDayActivity,
+      selectedDayBalance,
+      saveActivityForDay,
       chronicShortfalls14d,
       getLongTermReport,
       mealSuggestions,
@@ -766,6 +822,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       targets,
       selectedEpochDay,
       daySummary,
+      selectedDayActivity,
+      selectedDayBalance,
+      saveActivityForDay,
       chronicShortfalls14d,
       getLongTermReport,
       mealSuggestions,

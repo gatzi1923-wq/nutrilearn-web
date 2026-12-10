@@ -1,8 +1,31 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ChevronRight, Cookie, Leaf, Moon, Pencil, Plus, Sparkles, Sun, Sunrise, Trash2, Utensils } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronRight,
+  Cookie,
+  Dumbbell,
+  EyeOff,
+  Flame,
+  Footprints,
+  Leaf,
+  Moon,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Sun,
+  Sunrise,
+  Trash2,
+  Utensils,
+} from 'lucide-react';
 import { EditLoggedMealSheet } from '../components/EditLoggedMealSheet';
 import { MealSuggestionsSheet } from '../components/MealSuggestionsSheet';
 import { CalorieRing, IosInstallBanner, MacroBar, TopBar } from '../components/UiPrimitives';
+import {
+  buildAppleHealthPullShortcutUrl,
+  hasActivityData,
+  HEALTH_APP_SOURCES,
+} from '../domain/healthBalance';
 import {
   formatNumber,
   formatNutrientAmount,
@@ -32,6 +55,10 @@ export const TodayScreen: React.FC<{
     selectedEpochDay,
     setSelectedEpochDay,
     daySummary,
+    selectedDayActivity,
+    selectedDayBalance,
+    saveActivityForDay,
+    updateProfile,
     chronicShortfalls14d,
     mealSuggestions,
     editMeal,
@@ -44,6 +71,21 @@ export const TodayScreen: React.FC<{
   const [statusFilter, setStatusFilter] = useState<NutrientStatus | null>(null);
   const [editingEntry, setEditingEntry] = useState<MealLogEntry | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const [editingActivity, setEditingActivity] = useState(false);
+  const [totalBurnInput, setTotalBurnInput] = useState('');
+  const [activeBurnInput, setActiveBurnInput] = useState('');
+  const [stepsInput, setStepsInput] = useState('');
+  const [workoutInput, setWorkoutInput] = useState('');
+  const [sourceInput, setSourceInput] = useState<string>('Apple Health');
+
+  const openActivityEditor = () => {
+    setTotalBurnInput(selectedDayActivity?.totalCaloriesBurnedKcal ? String(Math.round(selectedDayActivity.totalCaloriesBurnedKcal)) : '');
+    setActiveBurnInput(selectedDayActivity?.activeCaloriesBurnedKcal ? String(Math.round(selectedDayActivity.activeCaloriesBurnedKcal)) : '');
+    setStepsInput(selectedDayActivity?.steps ? String(Math.round(selectedDayActivity.steps)) : '');
+    setWorkoutInput(selectedDayActivity?.exerciseMinutes ? String(Math.round(selectedDayActivity.exerciseMinutes)) : '');
+    setSourceInput(selectedDayActivity?.source || 'Apple Health');
+    setEditingActivity(true);
+  };
 
   const days = useMemo(() => {
     const today = todayEpochDay();
@@ -129,6 +171,219 @@ export const TodayScreen: React.FC<{
             />
           </div>
         </section>
+
+        {/* Energy Balance & Health Apps Card (Apple Health, Mi Fitness, Google Fit, Garmin, etc.) */}
+        {profile.showHealthCardOnToday !== false && (
+          <section className="p-3.5 rounded-3xl bg-slate-100/80 dark:bg-[#16201b] border border-slate-200/70 dark:border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Flame className="w-4 h-4 text-nutri-600 shrink-0" />
+                <span className="font-bold text-xs truncate">
+                  {t(lang, 'Energy Balance', 'Energiebilanz')} • {selectedDayActivity?.source || t(lang, 'Health Apps', 'Health-Apps')}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <a
+                  href={buildAppleHealthPullShortcutUrl()}
+                  title={t(lang, 'Sync via Apple Health Shortcut', 'Über Apple-Health-Kurzbefehl synchronisieren')}
+                  className="p-1.5 rounded-full text-slate-500 hover:bg-white dark:hover:bg-slate-800"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => (editingActivity ? setEditingActivity(false) : openActivityEditor())}
+                  title={t(lang, 'Log or edit burned calories & steps', 'Verbrannte Kalorien & Schritte eintragen')}
+                  className="p-1.5 rounded-full text-slate-500 hover:bg-white dark:hover:bg-slate-800"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await updateProfile({ ...profile, showHealthCardOnToday: false });
+                    showToast(
+                      t(
+                        lang,
+                        'Health card hidden — re-enable anytime in Profile',
+                        'Health-Karte ausgeblendet – jederzeit im Profil wieder einblendbar'
+                      )
+                    );
+                  }}
+                  title={t(lang, 'Hide health card', 'Health-Karte ausblenden')}
+                  className="p-1.5 rounded-full text-slate-500 hover:bg-white dark:hover:bg-slate-800"
+                >
+                  <EyeOff className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {editingActivity ? (
+              <div className="space-y-2 pt-1">
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={totalBurnInput}
+                    onChange={(e) => setTotalBurnInput(e.target.value)}
+                    placeholder={t(lang, 'Total burned kcal', 'Gesamt verbrannt kcal')}
+                    className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={activeBurnInput}
+                    onChange={(e) => setActiveBurnInput(e.target.value)}
+                    placeholder={t(lang, 'Active burn kcal', 'Aktiv verbrannt kcal')}
+                    className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={stepsInput}
+                    onChange={(e) => setStepsInput(e.target.value)}
+                    placeholder={t(lang, 'Steps', 'Schritte')}
+                    className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={workoutInput}
+                    onChange={(e) => setWorkoutInput(e.target.value)}
+                    placeholder={t(lang, 'Workout min', 'Training Min.')}
+                    className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                </div>
+                <select
+                  value={sourceInput}
+                  onChange={(e) => setSourceInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                >
+                  {HEALTH_APP_SOURCES.map((src) => (
+                    <option key={src} value={src}>
+                      {src}
+                    </option>
+                  ))}
+                </select>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingActivity(false)}
+                    className="flex-1 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                  >
+                    {t(lang, 'Cancel', 'Abbrechen')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const parseOpt = (v: string) => {
+                        const n = Number(v.trim().replace(',', '.'));
+                        return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+                      };
+                      await saveActivityForDay({
+                        epochDay: selectedEpochDay,
+                        totalCaloriesBurnedKcal: parseOpt(totalBurnInput),
+                        activeCaloriesBurnedKcal: parseOpt(activeBurnInput),
+                        steps: parseOpt(stepsInput),
+                        exerciseMinutes: parseOpt(workoutInput),
+                        source: sourceInput,
+                      });
+                      setEditingActivity(false);
+                      showToast(t(lang, 'Saved daily activity', 'Tagesaktivität gespeichert'));
+                    }}
+                    className="flex-1 py-2 rounded-xl bg-nutri-500 text-white text-xs font-bold"
+                  >
+                    {t(lang, 'Save Activity', 'Speichern')}
+                  </button>
+                </div>
+              </div>
+            ) : !hasActivityData(selectedDayActivity) ? (
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                <span>
+                  {t(
+                    lang,
+                    'Sync from Apple Health, Mi Fitness, Google Fit or Garmin — or tap Edit to enter burned calories.',
+                    'Aus Apple Health, Mi Fitness, Google Fit oder Garmin synchronisieren – oder über Bearbeiten eintragen.'
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={openActivityEditor}
+                  className="shrink-0 px-2.5 py-1 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-nutri-700 dark:text-nutri-300"
+                >
+                  {t(lang, 'Enter', 'Eintragen')}
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <div className="text-[10px] font-semibold text-slate-500">{t(lang, 'Eaten', 'Gegessen')}</div>
+                    <div className="text-sm font-extrabold">{Math.round(selectedDayBalance.eatenKcal)} kcal</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-semibold text-slate-500">
+                      {selectedDayBalance.isTotalBurn ? t(lang, 'Burned', 'Verbrannt') : t(lang, 'Active Burn', 'Aktiv verbrannt')}
+                    </div>
+                    <div className="text-sm font-extrabold">
+                      {selectedDayBalance.burnedKcal != null ? `${Math.round(selectedDayBalance.burnedKcal)} kcal` : '—'}
+                    </div>
+                    {selectedDayBalance.isTotalBurn &&
+                      selectedDayBalance.activeBurnKcal != null &&
+                      selectedDayBalance.activeBurnKcal > 0 && (
+                        <div className="text-[10px] text-slate-500">
+                          {Math.round(selectedDayBalance.activeBurnKcal)} {t(lang, 'active', 'aktiv')}
+                        </div>
+                      )}
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] font-semibold text-slate-500">{t(lang, 'Net', 'Bilanz')}</div>
+                    {selectedDayBalance.netBalanceKcal != null ? (
+                      <>
+                        <div
+                          className={`text-sm font-extrabold ${
+                            selectedDayBalance.tone === 'ON_TRACK'
+                              ? 'text-nutri-600 dark:text-nutri-400'
+                              : selectedDayBalance.tone === 'SLIGHT_DRIFT'
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {Math.round(selectedDayBalance.netBalanceKcal) > 0 ? '+' : ''}
+                          {Math.round(selectedDayBalance.netBalanceKcal)} kcal
+                        </div>
+                        <div className="text-[10px] font-semibold text-slate-500">
+                          {Math.round(selectedDayBalance.netBalanceKcal) <= 0
+                            ? t(lang, 'Deficit', 'Defizit')
+                            : t(lang, 'Surplus', 'Überschuss')}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-sm font-bold text-slate-400">—</div>
+                    )}
+                  </div>
+                </div>
+
+                {((selectedDayActivity?.steps ?? 0) > 0 || (selectedDayActivity?.exerciseMinutes ?? 0) > 0) && (
+                  <div className="flex items-center gap-4 pt-0.5 text-[11px] font-semibold text-slate-500">
+                    {(selectedDayActivity?.steps ?? 0) > 0 && (
+                      <span className="flex items-center gap-1">
+                        <Footprints className="w-3.5 h-3.5 text-nutri-600" />
+                        {selectedDayActivity!.steps} {t(lang, 'steps', 'Schritte')}
+                      </span>
+                    )}
+                    {(selectedDayActivity?.exerciseMinutes ?? 0) > 0 && (
+                      <span className="flex items-center gap-1">
+                        <Dumbbell className="w-3.5 h-3.5 text-nutri-600" />
+                        {selectedDayActivity!.exerciseMinutes} {t(lang, 'min workout', 'Min. Training')}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        )}
 
         {/* Logged Meals */}
         <section className="space-y-2">

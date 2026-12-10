@@ -3,6 +3,7 @@ import { defaultDailyTargets } from '../domain/nutritionCalculator';
 import { enrichCachedOffline, isStaleUnenriched } from '../services/enrichmentEngine';
 import type { CloudSyncLocalMetadata } from '../services/supabaseSync';
 import type {
+  DailyHealthActivity,
   DailyTargets,
   FoodItem,
   MealLogEntry,
@@ -28,6 +29,8 @@ export const DEFAULT_USER_PROFILE: UserProfile = {
   geminiApiKey: '',
   aiSpeedMode: 'FAST_FLASH',
   forceDemoVision: false,
+  addActiveBurnToTarget: false,
+  showHealthCardOnToday: true,
   onboardingCompleted: false,
 };
 
@@ -149,6 +152,34 @@ export async function saveTargets(targets: DailyTargets): Promise<void> {
   const tx = db.transaction('meta', 'readwrite');
   tx.objectStore('meta').put({ key: 'targets', value: targets });
   await txDone(tx);
+}
+
+export async function loadDailyActivities(): Promise<Record<number, DailyHealthActivity>> {
+  const db = await openDb();
+  const row = await txRequest<{ key: string; value: Record<string, DailyHealthActivity> } | undefined>(
+    db.transaction('meta', 'readonly').objectStore('meta').get('dailyActivities')
+  );
+  const out: Record<number, DailyHealthActivity> = {};
+  if (row?.value && typeof row.value === 'object') {
+    for (const [k, v] of Object.entries(row.value)) {
+      const day = Number(k);
+      if (Number.isFinite(day) && v) out[day] = v;
+    }
+  }
+  return out;
+}
+
+export async function saveDailyActivity(activity: DailyHealthActivity): Promise<Record<number, DailyHealthActivity>> {
+  const existing = await loadDailyActivities();
+  const next: Record<number, DailyHealthActivity> = {
+    ...existing,
+    [activity.epochDay]: { ...activity, updatedAtMillis: Date.now() },
+  };
+  const db = await openDb();
+  const tx = db.transaction('meta', 'readwrite');
+  tx.objectStore('meta').put({ key: 'dailyActivities', value: next });
+  await txDone(tx);
+  return next;
 }
 
 export async function loadCloudSyncMetadata(): Promise<CloudSyncLocalMetadata> {

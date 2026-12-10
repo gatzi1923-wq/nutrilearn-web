@@ -1,7 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   Eye,
@@ -16,6 +20,12 @@ import {
   Upload,
 } from 'lucide-react';
 import { TopBar } from '../components/UiPrimitives';
+import {
+  buildAppleHealthPullShortcutUrl,
+  buildAppleHealthPushShortcutUrl,
+  buildHealthCallbackUrlTemplate,
+  buildHealthNutritionPayload,
+} from '../domain/healthBalance';
 import { localizedActivity, localizedGoal, localizedSex, localizedSpeedMode, localizedTheme, t } from '../domain/i18n';
 import { calculateDailyTargets } from '../domain/nutritionCalculator';
 import type { ActivityLevel, AiSpeedMode, AppLanguage, BiologicalSex, NutritionGoal, ThemeMode } from '../domain/types';
@@ -26,6 +36,8 @@ export const ProfileScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     profile,
     targets,
     progress,
+    daySummary,
+    selectedEpochDay,
     cloudSync,
     signUpCloudAccount,
     signInCloudAccount,
@@ -60,6 +72,7 @@ export const ProfileScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const [cloudPassword, setCloudPassword] = useState('');
   const [showCloudPassword, setShowCloudPassword] = useState(false);
   const [isCreateAccount, setIsCreateAccount] = useState(false);
+  const [showShortcutsGuide, setShowShortcutsGuide] = useState(false);
 
   // Keep form inputs synced when a cloud pull updates profile or targets
   useEffect(() => {
@@ -347,6 +360,157 @@ export const ProfileScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
             )}
           </section>
         )}
+
+        {/* Health Apps & Activity Bridge (Apple Health, Mi Fitness, Google Fit, Garmin, Strava, etc.) */}
+        <section className="p-4 rounded-3xl bg-white dark:bg-[#16201b] border border-slate-200/70 dark:border-slate-800 space-y-3">
+          <div className="flex items-center gap-2 font-bold text-sm">
+            <Activity className="w-4 h-4 text-nutri-600" />
+            {t(lang, 'Health Apps (Apple Health, Mi Fitness, Google Fit)', 'Health-Apps (Apple Health, Mi Fitness, Google Fit)')}
+          </div>
+          <p className="text-xs text-slate-500">
+            {t(
+              lang,
+              'Compare your logged intake against burned calories, steps & workouts from Apple Health, Mi Fitness, Google Fit, Garmin, Strava, or Zepp. On iPhone, connect your fitness app to Apple Health and use the 1-tap Apple Shortcuts bridge below — or enter stats manually anytime.',
+              'Vergleiche deine Kalorienaufnahme mit verbrannten Kalorien, Schritten & Trainings aus Apple Health, Mi Fitness, Google Fit, Garmin, Strava oder Zepp. Verbinde auf dem iPhone deine Fitness-App mit Apple Health und nutze die 1-Klick-Kurzbefehle unten – oder trage Werte manuell ein.'
+            )}
+          </p>
+
+          {/* Show/Hide Health Card Toggle */}
+          <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
+            <div>
+              <div className="text-xs font-bold">
+                {t(lang, 'Show Energy Balance card on Today', 'Energiebilanz-Karte auf Heute anzeigen')}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {t(lang, 'Off = cleaner Today screen', 'Aus = aufgeräumterer Heute-Bildschirm')}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={profile.showHealthCardOnToday !== false}
+              onChange={(e) => updateProfile({ ...profile, showHealthCardOnToday: e.target.checked })}
+              className="w-4 h-4 accent-nutri-500"
+            />
+          </label>
+
+          {/* Comparison-only vs Add Active Burn Toggle */}
+          <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
+            <div>
+              <div className="text-xs font-bold">
+                {t(lang, 'Add active burn to daily calorie target', 'Aktive Kalorien zum Tagesziel addieren')}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {t(lang, 'Off = comparison only (static calorie goal)', 'Aus = nur Vergleich (festes Kalorienziel)')}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={Boolean(profile.addActiveBurnToTarget)}
+              onChange={(e) => updateProfile({ ...profile, addActiveBurnToTarget: e.target.checked })}
+              className="w-4 h-4 accent-nutri-500"
+            />
+          </label>
+
+          {/* Two-Way Apple Shortcuts + Universal Copy Buttons */}
+          <div className="grid grid-cols-2 gap-2">
+            <a
+              href={buildAppleHealthPullShortcutUrl()}
+              className="py-2.5 px-2 rounded-xl bg-nutri-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 text-center"
+            >
+              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+              {t(lang, 'Pull Health Data', 'Aktivität laden')}
+            </a>
+            <a
+              href={buildAppleHealthPushShortcutUrl(daySummary.totals, selectedEpochDay)}
+              className="py-2.5 px-2 rounded-xl bg-nutri-100 dark:bg-nutri-900/60 text-nutri-700 dark:text-nutri-300 text-xs font-bold flex items-center justify-center gap-1.5 text-center"
+            >
+              <Upload className="w-3.5 h-3.5 shrink-0" />
+              {t(lang, 'Send Meals', 'Mahlzeiten senden')}
+            </a>
+          </div>
+
+          <button
+            type="button"
+            onClick={async () => {
+              const json = JSON.stringify(buildHealthNutritionPayload(daySummary.totals, selectedEpochDay), null, 2);
+              try {
+                await navigator.clipboard.writeText(json);
+                showToast(t(lang, 'Copied today’s macros JSON', 'Heutige Makros als JSON kopiert'));
+              } catch {
+                showToast(t(lang, 'Copy unavailable in this browser', 'Kopieren in diesem Browser nicht verfügbar'));
+              }
+            }}
+            className="w-full py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            {t(lang, 'Copy Today’s Macros (Any Tracker / Automation)', 'Heutige Makros kopieren (für beliebige Tracker)')}
+          </button>
+
+          {/* Collapsible 60-Second Universal Setup Guide */}
+          <button
+            type="button"
+            onClick={() => setShowShortcutsGuide((s) => !s)}
+            className="w-full flex items-center justify-between pt-1 text-xs font-bold text-nutri-700 dark:text-nutri-300"
+          >
+            <span>{t(lang, '60-Second Setup Guide (Apple Health, Mi Fitness, Google Fit…)', '60-Sekunden-Anleitung (Apple Health, Mi Fitness, Google Fit…)')}</span>
+            {showShortcutsGuide ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </button>
+
+          {showShortcutsGuide && (
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/70 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+              <div className="font-bold text-slate-800 dark:text-slate-100">
+                {t(lang, '1. Link your fitness tracker to Apple Health (iPhone)', '1. Fitness-App mit Apple Health verbinden (iPhone)')}
+              </div>
+              <p>
+                {t(
+                  lang,
+                  'In Mi Fitness (Profile → Third-party data), Google Fit (Settings), Garmin Connect, Strava, or Zepp, turn ON Apple Health sync so all your burned calories & steps land in Apple Health automatically.',
+                  'Aktiviere in Mi Fitness (Profil → Drittanbieterdaten), Google Fit (Einstellungen), Garmin Connect, Strava oder Zepp die Apple-Health-Synchronisierung.'
+                )}
+              </p>
+
+              <div className="font-bold text-slate-800 dark:text-slate-100">
+                {t(lang, '2. Pull Shortcut: "NutriLearn Health Sync"', '2. Laden-Kurzbefehl: „NutriLearn Health Sync“')}
+              </div>
+              <p>
+                {t(
+                  lang,
+                  'In Apple Shortcuts, create a shortcut named "NutriLearn Health Sync" that finds today’s Active Energy, Resting Energy, and Steps from Apple Health, then opens this URL:',
+                  'Erstelle in Apple Kurzbefehle einen Kurzbefehl „NutriLearn Health Sync“, der heutige Aktivitätsenergie, Ruheenergie und Schritte aus Apple Health liest und diese URL öffnet:'
+                )}
+              </p>
+              <div className="p-2 rounded-xl bg-white dark:bg-slate-950 font-mono text-[10px] break-all border border-slate-200 dark:border-slate-800">
+                {buildHealthCallbackUrlTemplate(window.location.href)}
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const tpl = buildHealthCallbackUrlTemplate(window.location.href);
+                  try {
+                    await navigator.clipboard.writeText(tpl);
+                    showToast(t(lang, 'Callback URL template copied!', 'Callback-URL-Vorlage kopiert!'));
+                  } catch {
+                    showToast(t(lang, 'Could not copy automatically', 'Konnte nicht automatisch kopiert werden'));
+                  }
+                }}
+                className="text-[11px] font-bold text-nutri-700 dark:text-nutri-300 underline"
+              >
+                {t(lang, 'Copy Callback URL (also works with Tasker / MacroDroid / IFTTT)', 'Callback-URL kopieren (klappt auch mit Tasker / MacroDroid / IFTTT)')}
+              </button>
+
+              <div className="font-bold text-slate-800 dark:text-slate-100">
+                {t(lang, '3. Two-Way Push Shortcut: "NutriLearn Log to Health"', '3. Senden-Kurzbefehl: „NutriLearn Log to Health“')}
+              </div>
+              <p>
+                {t(
+                  lang,
+                  'Create a shortcut named "NutriLearn Log to Health" → Get Dictionary from Shortcut Input → Log Health Sample for Dietary Energy (kcal), Protein (proteinG), Carbohydrates (carbsG), Total Fat (fatG), and Dietary Fiber (fiberG).',
+                  'Erstelle einen Kurzbefehl „NutriLearn Log to Health“ → Wörterbuch aus Kurzbefehl-Eingabe abrufen → Gesundheitsdaten protokollieren für Nahrungsenergie (kcal), Eiweiß (proteinG), Kohlenhydrate (carbsG), Fett (fatG) & Ballaststoffe (fiberG).'
+                )}
+              </p>
+            </div>
+          )}
+        </section>
 
         {/* Language & Theme */}
         <section className="p-4 rounded-3xl bg-white dark:bg-[#16201b] border border-slate-200/70 dark:border-slate-800 space-y-3">
