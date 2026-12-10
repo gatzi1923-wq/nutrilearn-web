@@ -12,12 +12,15 @@ import {
   calculateCustomMix,
   calculateDailyTargets,
   defaultDailyTargets,
+  MEAL_SLOT_DISPLAY_ORDER,
+  mealSlotForHour,
   rescaleMealEntry,
 } from './nutritionCalculator';
 import {
   buildVisionUserPrompt,
   extractInteractionOutputText,
   GEMINI_INTERACTIONS_URL,
+  parseMicroEstimateJson,
   resolveModelConfig,
 } from '../services/geminiApi';
 import { mapOffResponseToFood } from '../services/openFoodFacts';
@@ -171,5 +174,58 @@ describe('NutriLearn iOS PWA Core Suite', () => {
     const parsed = parseBackupJson(json);
     expect(parsed.app).toBe('NutriLearn');
     expect(parsed.profile.language).toBe('GERMAN');
+  });
+
+  it('closes Stage A-D dead zones (protein bars, water-heavy soups, dried fruit without fiber) & sorts meal slots by hour', () => {
+    const bar = mapOffResponseToFood('4008400888001', {
+      status: 1,
+      product: {
+        product_name: 'ESN Designer Bar Hazelnut',
+        nutriments: { 'energy-kcal_100g': 370, proteins_100g: 31, carbohydrates_100g: 28, fat_100g: 15, fiber_100g: 4 },
+      },
+    })!;
+    expect(Object.keys(bar.nutrientsPer100.micronutrients).length).toBeGreaterThanOrEqual(10);
+
+    const soup = mapOffResponseToFood('4008400888002', {
+      status: 1,
+      product: {
+        product_name: 'Hausmacher Spezialität',
+        ingredients: [
+          { id: 'en:water', text: 'Wasser', percent_estimate: 78 },
+          { id: 'en:tomatoes', text: 'Tomaten', percent_estimate: 18 },
+        ],
+        nutriments: { 'energy-kcal_100g': 45, proteins_100g: 1.2, carbohydrates_100g: 6.5, fat_100g: 1.2 },
+      },
+    })!;
+    expect(soup.nutrientsPer100.micronutrients.POTASSIUM!).toBeGreaterThan(30);
+
+    const dates = mapOffResponseToFood('4008400888003', {
+      status: 1,
+      product: {
+        product_name_de: 'Bio Datteln entsteint',
+        nutriments: { 'energy-kcal_100g': 310, proteins_100g: 1.4, carbohydrates_100g: 81, fat_100g: 0.4, fiber_100g: 0 },
+      },
+    })!;
+    expect(dates.nutrientsPer100.micronutrients.POTASSIUM!).toBeGreaterThanOrEqual(500);
+
+    const candy = mapOffResponseToFood('4008400888005', {
+      status: 1,
+      product: {
+        product_name: 'Sweet Jelly Drops',
+        nutriments: { 'energy-kcal_100g': 345, proteins_100g: 0.5, carbohydrates_100g: 85, fat_100g: 0.1, fiber_100g: 0 },
+      },
+    })!;
+    expect(Object.keys(candy.nutrientsPer100.micronutrients)).toHaveLength(0);
+
+    const parsedAi = parseMicroEstimateJson('{"micronutrients_per_100":{"potassium_mg":250,"magnesium_mg":25}}');
+    expect(parsedAi.POTASSIUM).toBe(250);
+    expect(parsedAi.MAGNESIUM).toBe(25);
+
+    for (let h = 5; h <= 10; h++) expect(mealSlotForHour(h)).toBe('BREAKFAST');
+    for (let h = 11; h <= 14; h++) expect(mealSlotForHour(h)).toBe('LUNCH');
+    for (let h = 15; h <= 17; h++) expect(mealSlotForHour(h)).toBe('SNACK');
+    for (let h = 18; h <= 21; h++) expect(mealSlotForHour(h)).toBe('DINNER');
+    for (const h of [22, 23, 0, 1, 2, 3, 4]) expect(mealSlotForHour(h)).toBe('SNACK');
+    expect(MEAL_SLOT_DISPLAY_ORDER).toEqual(['BREAKFAST', 'LUNCH', 'SNACK', 'DINNER']);
   });
 });

@@ -14,7 +14,20 @@ export interface EnrichmentOutput {
 
 const RICH_LABEL_THRESHOLD = 5;
 const INGREDIENT_MIN_COVERAGE_PCT = 25;
+const WATER_HEAVY_MIN_COVERAGE_PCT = 12;
 const MACRO_FALLBACK_SCALE = 0.7;
+
+export function isStaleUnenriched(food: FoodItem): boolean {
+  if (food.source !== 'OPEN_FOOD_FACTS') return false;
+  if (Object.keys(food.nutrientsPer100.micronutrients).length > 2) return false;
+  const note = food.nutrientsPer100.micronutrientNote;
+  return !note || note === 'Minimal natural micronutrients' || note.startsWith('Label only');
+}
+
+export function isNonNutritiveNote(note?: string | null): boolean {
+  if (!note) return false;
+  return note === 'Minimal natural micronutrients' || note === 'Label only (beverage / refined)';
+}
 
 const HARD_NON_NUTRITIVE_TAGS = [
   'en:spring-waters',
@@ -119,10 +132,17 @@ function blendFromIngredients(
   const blended: Partial<Record<NutrientType, number>> = {};
   const matchedNames: string[] = [];
   let covered = 0;
+  let waterPct = 0;
 
   for (const ing of ingredients) {
     const pct = ing.percent_estimate ?? 0;
     if (pct <= 1) continue;
+    const idLower = (ing.id ?? '').toLowerCase();
+    const textLower = (ing.text ?? '').toLowerCase().trim();
+    if (idLower === 'en:water' || textLower === 'water' || textLower === 'wasser' || textLower === 'trinkwasser') {
+      waterPct += pct;
+      continue;
+    }
     const ingTags = ing.id ? new Set([ing.id.toLowerCase()]) : new Set<string>();
     const ingText = [ing.text?.toLowerCase(), ing.id?.split(':')[1]?.replace(/-/g, ' ').toLowerCase()]
       .filter(Boolean)
@@ -143,7 +163,8 @@ function blendFromIngredients(
     }
   }
 
-  if (covered < INGREDIENT_MIN_COVERAGE_PCT || Object.keys(blended).length === 0) return null;
+  const minRequired = waterPct >= 20 ? WATER_HEAVY_MIN_COVERAGE_PCT : INGREDIENT_MIN_COVERAGE_PCT;
+  if (covered < minRequired || Object.keys(blended).length === 0) return null;
   return { blended, summary: matchedNames.join(', ') };
 }
 
@@ -178,6 +199,18 @@ function matchBroadFoodGroup(
   if (blob.includes('vegetable') || blob.includes('gemüse') || blob.includes('soup')) return GENERIC_FOOD_GROUPS.VEGETABLES;
   if (blob.includes('fruit') || blob.includes('obst') || blob.includes('juice') || blob.includes('saft') || blob.includes('smoothie'))
     return GENERIC_FOOD_GROUPS.FRUITS;
+  if (blob.includes('protein-bar') || blob.includes('proteinriegel') || blob.includes('eiweißriegel') || blob.includes('high-protein'))
+    return GENERIC_FOOD_GROUPS.PROTEIN_BAR_SNACK;
+  if (blob.includes('sauce') || blob.includes('soße') || blob.includes('sosse') || blob.includes('pesto') || blob.includes('spread') || blob.includes('aufstrich') || blob.includes('dip') || blob.includes('dressing') || blob.includes('condiment'))
+    return GENERIC_FOOD_GROUPS.SAUCES_SPREADS_DIPS;
+  if (blob.includes('pizza') || blob.includes('meals') || blob.includes('prepared') || blob.includes('fertiggericht') || blob.includes('sandwich') || blob.includes('wrap') || blob.includes('lasagn') || blob.includes('maultasch') || blob.includes('spätzle') || blob.includes('knödel') || blob.includes('eintopf'))
+    return GENERIC_FOOD_GROUPS.COMPOSITE_MEAL;
+  if (blob.includes('crisps') || blob.includes('chips') || blob.includes('cracker') || blob.includes('pretzel') || blob.includes('brezel') || blob.includes('popcorn') || blob.includes('salty-snacks') || blob.includes('knabber'))
+    return GENERIC_FOOD_GROUPS.SAVORY_SNACKS;
+  if (blob.includes('ice-cream') || blob.includes('pudding') || blob.includes('dessert') || blob.includes('milchreis') || blob.includes('cake') || blob.includes('kuchen') || blob.includes('pastry') || blob.includes('gebäck'))
+    return GENERIC_FOOD_GROUPS.DESSERTS_ICE_CREAM;
+  if (blob.includes('dried-fruit') || blob.includes('trockenobst') || blob.includes('jam') || blob.includes('marmelade') || blob.includes('konfitüre') || blob.includes('honey') || blob.includes('honig'))
+    return GENERIC_FOOD_GROUPS.DRIED_FRUIT_JAM;
   if (blob.includes('chocolate') || blob.includes('cocoa') || blob.includes('biscuit') || blob.includes('bakery') || blob.includes('keks'))
     return GENERIC_FOOD_GROUPS.COCOA_BAKERY;
   return null;
@@ -190,13 +223,21 @@ function classifyByMacroSignature(macros: NutrientProfile, unit: string) {
   if (macros.proteinG >= 18 && macros.carbsG < 6 && macros.fiberG < 1.5) {
     return macros.fatG >= 22 ? GENERIC_FOOD_GROUPS.CHEESE : GENERIC_FOOD_GROUPS.MEAT_POULTRY;
   }
+  if (macros.proteinG >= 15 && macros.carbsG >= 6) return GENERIC_FOOD_GROUPS.PROTEIN_BAR_SNACK;
   if (macros.carbsG >= 38 && macros.fiberG >= 5 && macros.proteinG >= 7) return GENERIC_FOOD_GROUPS.WHOLE_GRAINS_BREAD;
   if (macros.proteinG >= 6 && macros.carbsG >= 12 && macros.fiberG >= 4.5 && macros.fatG < 6) return GENERIC_FOOD_GROUPS.LEGUMES;
+  if (unit !== 'ml' && macros.carbsG >= 40 && macros.fatG >= 14) return GENERIC_FOOD_GROUPS.SAVORY_SNACKS;
   if (unit === 'ml' && macros.proteinG >= 2.5 && macros.carbsG >= 2.5 && macros.carbsG <= 8 && macros.fatG <= 5)
     return GENERIC_FOOD_GROUPS.DAIRY_YOGURT;
+  if (unit !== 'ml' && macros.kcal >= 90 && macros.proteinG >= 5 && macros.carbsG >= 8 && macros.fatG >= 2)
+    return GENERIC_FOOD_GROUPS.COMPOSITE_MEAL;
+  if (macros.kcal >= 70 && macros.kcal <= 230 && macros.proteinG >= 2 && macros.fatG >= 1.5 && macros.carbsG >= 8)
+    return GENERIC_FOOD_GROUPS.DESSERTS_ICE_CREAM;
   if (unit !== 'ml' && macros.kcal >= 15 && macros.kcal <= 95 && macros.proteinG < 5 && macros.fatG < 3 && macros.fiberG >= 1.5)
     return GENERIC_FOOD_GROUPS.VEGETABLES;
   if (macros.carbsG >= 45 && macros.proteinG >= 6 && macros.fatG < 12) return GENERIC_FOOD_GROUPS.REFINED_GRAINS_PASTA;
+  if (unit !== 'ml' && macros.kcal >= 35 && macros.kcal <= 380 && (macros.fatG >= 4 || (macros.carbsG >= 6 && macros.proteinG >= 1)))
+    return GENERIC_FOOD_GROUPS.SAUCES_SPREADS_DIPS;
   return null;
 }
 
@@ -228,8 +269,7 @@ export function enrichMicronutrients(params: {
   const isHardNonNutritive =
     Array.from(tags).some((tag) => HARD_NON_NUTRITIVE_TAGS.some((sig) => tag.includes(sig))) ||
     p2.includes('alcoholic') ||
-    HARD_NON_NUTRITIVE_KEYWORDS.some((kw) => containsWordOrPhrase(text, kw)) ||
-    (params.baseMacros.carbsG >= 80 && params.baseMacros.proteinG < 1.5 && params.baseMacros.fiberG < 1 && params.baseMacros.fatG < 2);
+    HARD_NON_NUTRITIVE_KEYWORDS.some((kw) => containsWordOrPhrase(text, kw));
 
   if (isHardNonNutritive) {
     return {
@@ -238,7 +278,7 @@ export function enrichMicronutrients(params: {
     };
   }
 
-  // Stage A: Specific whole-food & natural beverage match (including coconut water, juices, plant milks, tea, coffee)
+  // Stage A: Specific whole-food & natural beverage match (97 EN/DE USDA profiles)
   const specific = findBestSpecificMatch(tags, text);
   if (specific) {
     return {
@@ -256,12 +296,13 @@ export function enrichMicronutrients(params: {
     };
   }
 
-  // Soft guard for unrecognized sweetened soft drinks or zero-cal liquids
+  // Soft guard for unrecognized sweetened soft drinks, zero-cal liquids, or pure refined sugar/candy
   const isSoftNonNutritive =
     Array.from(tags).some((t) => t.includes('en:sweetened-beverages')) ||
     p2.includes('sweetened beverages') ||
     (p2.includes('waters') && !Array.from(tags).some((t) => t.includes('coconut'))) ||
-    (params.per100Unit === 'ml' && params.baseMacros.kcal <= 8 && params.baseMacros.proteinG < 0.5 && params.baseMacros.fatG < 0.5);
+    (params.per100Unit === 'ml' && params.baseMacros.kcal <= 8 && params.baseMacros.proteinG < 0.5 && params.baseMacros.fatG < 0.5) ||
+    (params.baseMacros.carbsG >= 80 && params.baseMacros.proteinG < 1.5 && params.baseMacros.fiberG < 1 && params.baseMacros.fatG < 2);
 
   if (isSoftNonNutritive) {
     return {
@@ -295,6 +336,51 @@ export function enrichMicronutrients(params: {
   return {
     mergedMicros: params.labelMicros,
     provenanceNote: `Label only (${labelCount} micros) — tap Match Base Food`,
+  };
+}
+
+export function enrichCachedOffline(food: FoodItem): FoodItem {
+  const output = enrichMicronutrients({
+    productName: food.name,
+    genericName: food.brand,
+    categoriesTags: [],
+    foodGroupsTags: [],
+    pnnsGroups1: null,
+    pnnsGroups2: null,
+    ingredients: [],
+    baseMacros: food.nutrientsPer100,
+    per100Unit: food.per100Unit,
+    labelMicros: food.nutrientsPer100.micronutrients,
+  });
+  return {
+    ...food,
+    nutrientsPer100: {
+      ...food.nutrientsPer100,
+      micronutrients: output.mergedMicros,
+      micronutrientNote: output.provenanceNote,
+    },
+  };
+}
+
+export function applyAiMicronutrientEstimate(
+  scannedFood: FoodItem,
+  aiMicros: Partial<Record<NutrientType, number>>
+): FoodItem {
+  const note = scannedFood.nutrientsPer100.micronutrientNote ?? '';
+  const isPureLabel = !note || note.startsWith('From product label') || note.startsWith('Label only');
+  const preserved: Partial<Record<NutrientType, number>> = isPureLabel
+    ? scannedFood.nutrientsPer100.micronutrients
+    : scannedFood.nutrientsPer100.micronutrients.SODIUM
+      ? { SODIUM: scannedFood.nutrientsPer100.micronutrients.SODIUM }
+      : {};
+  const merged = mergePreservingLabel(preserved, aiMicros);
+  return {
+    ...scannedFood,
+    nutrientsPer100: {
+      ...scannedFood.nutrientsPer100,
+      micronutrients: merged,
+      micronutrientNote: Object.keys(preserved).length > 0 ? 'Label + Estimated via Gemini AI' : 'Estimated via Gemini AI',
+    },
   };
 }
 

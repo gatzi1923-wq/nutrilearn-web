@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Camera, Image as ImageIcon, Loader2, Minus, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
 import { TopBar } from '../components/UiPrimitives';
 import { formatNutrientAmount, localizedMealSlot, NUTRIENT_BY_ID, t } from '../domain/i18n';
-import { addProfiles, emptyProfile, scaleProfile } from '../domain/nutritionCalculator';
+import { addProfiles, emptyProfile, mealSlotForNow, scaleProfile } from '../domain/nutritionCalculator';
 import type { MealSlot, MealVisionAnalysis, NutrientType } from '../domain/types';
 import { analyzeMealPhotoWithGemini, getDemoVisionAnalysis } from '../services/geminiApi';
 import { useApp } from '../state/AppContext';
@@ -18,7 +18,8 @@ export const MealVisionView: React.FC<{ onBack: () => void; onLogged: () => void
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<MealVisionAnalysis | null>(null);
-  const [slot, setSlot] = useState<MealSlot>('DINNER');
+  const [slot, setSlot] = useState<MealSlot>(() => mealSlotForNow());
+  const [slotOverridden, setSlotOverridden] = useState(false);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
@@ -27,6 +28,7 @@ export const MealVisionView: React.FC<{ onBack: () => void; onLogged: () => void
 
   const runAnalysis = async (file: File, note: string) => {
     setLastFile(file);
+    if (!slotOverridden) setSlot(mealSlotForNow());
     setAnalyzing(true);
     setError(null);
     try {
@@ -208,7 +210,10 @@ export const MealVisionView: React.FC<{ onBack: () => void; onLogged: () => void
                 {SLOTS.map((s) => (
                   <button
                     key={s}
-                    onClick={() => setSlot(s)}
+                    onClick={() => {
+                      setSlot(s);
+                      setSlotOverridden(true);
+                    }}
                     className={`px-3 py-1.5 rounded-full text-xs font-semibold ${
                       slot === s ? 'bg-nutri-500 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                     }`}

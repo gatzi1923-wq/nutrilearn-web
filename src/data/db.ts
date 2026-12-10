@@ -1,5 +1,6 @@
 import { SEEDED_FOODS } from './generated/seededFoods';
 import { defaultDailyTargets } from '../domain/nutritionCalculator';
+import { enrichCachedOffline, isStaleUnenriched } from '../services/enrichmentEngine';
 import type {
   DailyTargets,
   FoodItem,
@@ -88,6 +89,20 @@ export async function loadInitialState(): Promise<{
     const store = tx.objectStore('foods');
     for (const item of missing) {
       store.add(item);
+    }
+    await txDone(tx);
+  }
+
+  // 1b. Silently re-enrich previously scanned OpenFoodFacts items that had <= 2 micros
+  const staleScanned = existingFoods.filter(isStaleUnenriched);
+  if (staleScanned.length > 0) {
+    const tx = db.transaction('foods', 'readwrite');
+    const store = tx.objectStore('foods');
+    for (const food of staleScanned) {
+      const upgraded = enrichCachedOffline(food);
+      if (Object.keys(upgraded.nutrientsPer100.micronutrients).length > Object.keys(food.nutrientsPer100.micronutrients).length) {
+        store.put(upgraded);
+      }
     }
     await txDone(tx);
   }

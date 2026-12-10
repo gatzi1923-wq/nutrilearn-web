@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ChevronRight, Leaf, Pencil, Plus, Sparkles, Trash2, Utensils } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Cookie, Leaf, Moon, Pencil, Plus, Sparkles, Sun, Sunrise, Trash2, Utensils } from 'lucide-react';
 import { EditLoggedMealSheet } from '../components/EditLoggedMealSheet';
 import { MealSuggestionsSheet } from '../components/MealSuggestionsSheet';
 import { CalorieRing, IosInstallBanner, MacroBar, TopBar } from '../components/UiPrimitives';
@@ -14,8 +14,8 @@ import {
   NUTRIENT_BY_ID,
   t,
 } from '../domain/i18n';
-import { formatEpochDayShort, todayEpochDay } from '../domain/nutritionCalculator';
-import type { MealLogEntry, NutrientCategory, NutrientStatus, NutrientType } from '../domain/types';
+import { formatEpochDayShort, formatTimeHHmm, MEAL_SLOT_DISPLAY_ORDER, todayEpochDay } from '../domain/nutritionCalculator';
+import type { MealLogEntry, MealSlot, NutrientCategory, NutrientStatus, NutrientType } from '../domain/types';
 import { useApp } from '../state/AppContext';
 
 const CATEGORIES: NutrientCategory[] = ['VITAMINS', 'MINERALS_ELECTROLYTES', 'TRACE_ELEMENTS'];
@@ -157,53 +157,68 @@ export const TodayScreen: React.FC<{
               </div>
             </div>
           ) : (
-            <div className="space-y-2">
-              {daySummary.entries.map((entry) => (
-                <div
-                  key={entry.id}
-                  onClick={() => setEditingEntry(entry)}
-                  className="p-3 rounded-2xl bg-white dark:bg-[#16201b] border border-slate-200/70 dark:border-slate-800 flex items-center gap-2.5 cursor-pointer active:scale-[0.99] transition"
-                >
-                  {entry.photoUri && (
-                    <img src={entry.photoUri} alt="" className="w-12 h-12 rounded-xl object-cover shrink-0" />
-                  )}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5 text-[10px]">
-                      <span className="font-bold uppercase text-nutri-600 dark:text-nutri-400">
-                        {localizedMealSlot(entry.mealSlot, lang)}
-                      </span>
-                      <span className="text-slate-400">
-                        • {formatNumber(entry.gramsOrMl)} {entry.unit}
-                      </span>
+            <div className="space-y-3">
+              {MEAL_SLOT_DISPLAY_ORDER.map((slot) => {
+                const slotEntries = daySummary.entries
+                  .filter((e) => e.mealSlot === slot)
+                  .sort((a, b) => a.loggedAtMillis - b.loggedAtMillis);
+                if (slotEntries.length === 0) return null;
+                const slotIcon = (s: MealSlot) => {
+                  if (s === 'BREAKFAST') return <Sunrise className="w-3.5 h-3.5 text-nutri-600 dark:text-nutri-400" />;
+                  if (s === 'LUNCH') return <Sun className="w-3.5 h-3.5 text-nutri-600 dark:text-nutri-400" />;
+                  if (s === 'SNACK') return <Cookie className="w-3.5 h-3.5 text-nutri-600 dark:text-nutri-400" />;
+                  return <Moon className="w-3.5 h-3.5 text-nutri-600 dark:text-nutri-400" />;
+                };
+                return (
+                  <div key={slot} className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 px-1 pt-0.5 text-xs font-bold text-nutri-600 dark:text-nutri-400">
+                      {slotIcon(slot)}
+                      <span>{localizedMealSlot(slot, lang)}</span>
                     </div>
-                    <div className="font-semibold text-sm truncate">{localizedFoodName(entry.foodName, lang)}</div>
-                    <div className="text-xs text-slate-500">
-                      {Math.round(entry.nutrients.kcal)} kcal • {t(lang, 'P', 'E')} {Math.round(entry.nutrients.proteinG)}g{' '}
-                      {t(lang, 'C', 'KH')} {Math.round(entry.nutrients.carbsG)}g F {Math.round(entry.nutrients.fatG)}g
-                    </div>
+                    {slotEntries.map((entry) => (
+                      <div
+                        key={entry.id}
+                        onClick={() => setEditingEntry(entry)}
+                        className="p-3 rounded-2xl bg-white dark:bg-[#16201b] border border-slate-200/70 dark:border-slate-800 flex items-center gap-2.5 cursor-pointer active:scale-[0.99] transition"
+                      >
+                        {entry.photoUri && (
+                          <img src={entry.photoUri} alt="" className="w-12 h-12 rounded-xl object-cover shrink-0" />
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <div className="font-semibold text-sm truncate">{localizedFoodName(entry.foodName, lang)}</div>
+                          <div className="text-[11px] text-slate-400">
+                            {formatTimeHHmm(entry.loggedAtMillis)} • {formatNumber(entry.gramsOrMl)} {entry.unit}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {Math.round(entry.nutrients.kcal)} kcal • {t(lang, 'P', 'E')} {Math.round(entry.nutrients.proteinG)}g{' '}
+                            {t(lang, 'C', 'KH')} {Math.round(entry.nutrients.carbsG)}g F {Math.round(entry.nutrients.fatG)}g
+                          </div>
+                        </div>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingEntry(entry);
+                          }}
+                          aria-label={t(lang, 'Edit', 'Bearbeiten')}
+                          className="p-2 rounded-full text-nutri-600 hover:bg-nutri-50 dark:hover:bg-nutri-900/40"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeMeal(entry.id);
+                          }}
+                          aria-label={t(lang, 'Delete', 'Löschen')}
+                          className="p-2 rounded-full text-slate-400 hover:text-rose-500"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
                   </div>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setEditingEntry(entry);
-                    }}
-                    aria-label={t(lang, 'Edit', 'Bearbeiten')}
-                    className="p-2 rounded-full text-nutri-600 hover:bg-nutri-50 dark:hover:bg-nutri-900/40"
-                  >
-                    <Pencil className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      removeMeal(entry.id);
-                    }}
-                    aria-label={t(lang, 'Delete', 'Löschen')}
-                    className="p-2 rounded-full text-slate-400 hover:text-rose-500"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

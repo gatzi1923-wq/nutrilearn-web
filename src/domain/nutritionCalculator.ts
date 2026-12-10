@@ -237,6 +237,29 @@ export function epochDayToDate(epochDay: number): Date {
   return new Date(epochDay * 86_400_000);
 }
 
+export const MEAL_SLOT_DISPLAY_ORDER: MealSlot[] = ['BREAKFAST', 'LUNCH', 'SNACK', 'DINNER'];
+
+export function mealSlotForHour(hourOfDay: number): MealSlot {
+  if (hourOfDay >= 5 && hourOfDay <= 10) return 'BREAKFAST';
+  if (hourOfDay >= 11 && hourOfDay <= 14) return 'LUNCH';
+  if (hourOfDay >= 15 && hourOfDay <= 17) return 'SNACK';
+  if (hourOfDay >= 18 && hourOfDay <= 21) return 'DINNER';
+  return 'SNACK';
+}
+
+export function mealSlotForTimestamp(epochMillis: number): MealSlot {
+  return mealSlotForHour(new Date(epochMillis).getHours());
+}
+
+export function mealSlotForNow(now: Date = new Date()): MealSlot {
+  return mealSlotForHour(now.getHours());
+}
+
+export function formatTimeHHmm(epochMillis: number): string {
+  const d = new Date(epochMillis);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 export function formatEpochDayShort(epochDay: number, lang: AppLanguage): { weekday: string; dayNum: string; isToday: boolean } {
   const d = epochDayToDate(epochDay);
   const locale = lang === 'GERMAN' ? 'de-DE' : 'en-US';

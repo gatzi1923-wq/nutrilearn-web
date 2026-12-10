@@ -7,6 +7,7 @@ import type {
   CompleteMealSuggestion,
   DailyNutritionSummary,
   DetectedMealItem,
+  FoodItem,
   MealSlot,
   MealVisionAnalysis,
   NutrientProfile,
@@ -122,6 +123,64 @@ const AI_CHEF_SCHEMA = {
   },
   required: ['meals'],
 };
+
+const MICRO_ESTIMATE_SCHEMA = {
+  type: 'object',
+  properties: {
+    micronutrients_per_100: CANONICAL_MICRONUTRIENTS_SCHEMA,
+  },
+  required: ['micronutrients_per_100'],
+};
+
+const MICRO_ESTIMATE_SYSTEM_PROMPT = `You are a clinical nutritionist using USDA and German BLS food composition databases.
+Given a packaged food or drink's name, brand, macros per 100g/100ml, and optional ingredients, estimate realistic micronutrients per 100g/100ml in valid JSON matching the schema.
+Return an empty micronutrients_per_100 object ONLY if the product genuinely contains negligible micronutrients (such as pure white sugar, plain water, diet soda, or cola).
+Never invent absurdly high values; stay realistic for a 100g/100ml serving. Do not include markdown fences or prose.`;
+
+export function parseMicroEstimateJson(rawJson: string): Partial<Record<NutrientType, number>> {
+  const cleaned = rawJson.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+  const parsed = JSON.parse(cleaned) as { micronutrients_per_100?: Record<string, unknown> };
+  const raw = parsed.micronutrients_per_100 ?? {};
+  const result: Partial<Record<NutrientType, number>> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const type = ALIAS_TO_NUTRIENT[k.toLowerCase().trim()];
+    const num = typeof v === 'number' ? v : Number(v);
+    if (type && Number.isFinite(num) && num > 0) {
+      const maxSane = NUTRIENT_BY_ID[type].defaultMaleRda * 15;
+      result[type] = Math.min(num, maxSane);
+    }
+  }
+  return result;
+}
+
+export async function estimateMicronutrientsWithGemini(params: {
+  food: Omit<FoodItem, 'id'> | FoodItem;
+  apiKey: string;
+  ingredientsHint?: string | null;
+}): Promise<Partial<Record<NutrientType, number>>> {
+  const key = params.apiKey.trim();
+  if (!key) throw new Error('Add a free Gemini API key in Profile to use AI estimation.');
+  const n = params.food.nutrientsPer100;
+  const prompt = [
+    `Estimate realistic micronutrients per 100${params.food.per100Unit} for this scanned product:`,
+    `Name: ${params.food.name}`,
+    params.food.brand ? `Brand: ${params.food.brand}` : null,
+    `Macros per 100${params.food.per100Unit}: ${Math.round(n.kcal)} kcal, Protein ${n.proteinG}g, Carbs ${n.carbsG}g, Fat ${n.fatG}g, Fiber ${n.fiberG}g`,
+    params.ingredientsHint ? `Ingredients: ${params.ingredientsHint.slice(0, 400)}` : null,
+    `Provide all meaningful vitamins, minerals, and trace elements present in realistic amounts per 100${params.food.per100Unit}.`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const { rawText } = await callGeminiInteractions({
+    apiKey: key,
+    speedMode: 'ULTRA_FAST_LITE',
+    systemInstruction: MICRO_ESTIMATE_SYSTEM_PROMPT,
+    content: [{ type: 'text', text: prompt }],
+    schema: MICRO_ESTIMATE_SCHEMA,
+  });
+  return parseMicroEstimateJson(rawText);
+}
 
 export function buildVisionUserPrompt(language: AppLanguage, userContext = ''): string {
   const cleaned = userContext.trim();

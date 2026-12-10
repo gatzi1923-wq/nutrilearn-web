@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatNumber, formatNutrientAmount, localizedFoodName, localizedMealSlot, localizedNutrientName, t } from '../domain/i18n';
-import { calculateCustomMix, scalePer100 } from '../domain/nutritionCalculator';
+import { calculateCustomMix, mealSlotForNow, scalePer100 } from '../domain/nutritionCalculator';
 import type { AppLanguage, FoodItem, MealLogEntry, MealSlot, NutrientType } from '../domain/types';
 import { BottomSheet } from './UiPrimitives';
 
@@ -15,7 +15,7 @@ export const PortionAndMixSheet: React.FC<{
 }> = ({ food, epochDay, lang, onClose, onLog }) => {
   const [mode, setMode] = useState<'PORTION' | 'MIX'>('PORTION');
   const [amount, setAmount] = useState('100');
-  const [slot, setSlot] = useState<MealSlot>('LUNCH');
+  const [slot, setSlot] = useState<MealSlot>(() => mealSlotForNow());
   const [mixVolume, setMixVolume] = useState('500');
   const [mixRatio, setMixRatio] = useState('60');
   const [mixSalt, setMixSalt] = useState('0');
@@ -23,6 +23,7 @@ export const PortionAndMixSheet: React.FC<{
   useEffect(() => {
     if (!food) return;
     setMode('PORTION');
+    setSlot(mealSlotForNow());
     setAmount(formatNumber(food.defaultServingGrams));
     setMixVolume('500');
     setMixRatio('60');

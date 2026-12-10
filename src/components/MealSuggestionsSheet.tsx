@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Loader2, Sparkles } from 'lucide-react';
 import { localizedFoodName, localizedMealSlot, NUTRIENT_BY_ID, t } from '../domain/i18n';
+import { mealSlotForNow } from '../domain/nutritionCalculator';
 import type {
   AiSpeedMode,
   AppLanguage,
@@ -25,7 +26,7 @@ export const MealSuggestionsSheet: React.FC<{
   onOpenProfile: () => void;
   onLogMeal: (suggestion: CompleteMealSuggestion, slot: MealSlot) => void;
 }> = ({ open, result, summary, geminiApiKey, aiSpeedMode, lang, onClose, onOpenProfile, onLogMeal }) => {
-  const [slot, setSlot] = useState<MealSlot>('DINNER');
+  const [slot, setSlot] = useState<MealSlot>(() => mealSlotForNow());
   const [note, setNote] = useState('');
   const [aiMeals, setAiMeals] = useState<CompleteMealSuggestion[]>([]);
   const [loading, setLoading] = useState(false);

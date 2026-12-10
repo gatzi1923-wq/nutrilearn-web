@@ -6,7 +6,13 @@ import { PortionAndMixSheet } from '../components/PortionAndMixSheet';
 import { BottomSheet, TopBar } from '../components/UiPrimitives';
 import { localizedFoodName, matchesBilingualQuery, t } from '../domain/i18n';
 import type { FoodItem } from '../domain/types';
-import { applyManualBaseFoodMatch } from '../services/enrichmentEngine';
+import {
+  applyAiMicronutrientEstimate,
+  applyManualBaseFoodMatch,
+  isNonNutritiveNote,
+  isStaleUnenriched,
+} from '../services/enrichmentEngine';
+import { estimateMicronutrientsWithGemini } from '../services/geminiApi';
 import { fetchOpenFoodFactsProduct } from '../services/openFoodFacts';
 import { useApp } from '../state/AppContext';
 
@@ -25,6 +31,8 @@ export const BarcodeScannerView: React.FC<{ onBack: () => void }> = ({ onBack })
   const [showBaseMatchSheet, setShowBaseMatchSheet] = useState(false);
   const [baseMatchQuery, setBaseMatchQuery] = useState('');
   const [showCustomCreate, setShowCustomCreate] = useState(false);
+  const [aiEstimating, setAiEstimating] = useState(false);
+  const hasGeminiKey = profile.geminiApiKey.trim().length > 0;
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const busyRef = useRef(false);
@@ -58,9 +66,9 @@ export const BarcodeScannerView: React.FC<{ onBack: () => void }> = ({ onBack })
     setFoundFood(null);
 
     try {
-      // Check local catalog first (offline-first!)
+      // Check local catalog first (offline-first, upgrading stale Label-only items)
       const existing = foods.find((f) => f.barcode === code);
-      if (existing && Object.keys(existing.nutrientsPer100.micronutrients).length > 2) {
+      if (existing && !isStaleUnenriched(existing)) {
         setFoundFood(existing);
         return;
       }
@@ -75,8 +83,30 @@ export const BarcodeScannerView: React.FC<{ onBack: () => void }> = ({ onBack })
         return;
       }
 
+      // Automatic Gemini AI fallback when key is configured and offline Stages A-D still yielded <= 2 micros
+      let candidate: Omit<FoodItem, 'id'> = fetched;
+      if (
+        hasGeminiKey &&
+        Object.keys(candidate.nutrientsPer100.micronutrients).length <= 2 &&
+        !isNonNutritiveNote(candidate.nutrientsPer100.micronutrientNote)
+      ) {
+        try {
+          const aiMicros = await estimateMicronutrientsWithGemini({
+            food: candidate,
+            apiKey: profile.geminiApiKey,
+          });
+          if (Object.keys(aiMicros).length > 0) {
+            const merged = applyAiMicronutrientEstimate({ ...candidate, id: 0 }, aiMicros);
+            const { id: _id, ...rest } = merged;
+            candidate = rest;
+          }
+        } catch {
+          // Graceful offline/API fallback
+        }
+      }
+
       // Automatically save scanned product into searchable foods database (deduplicated by barcode)
-      const saved = await addFood(fetched);
+      const saved = await addFood(candidate);
       setFoundFood(saved);
       showToast(t(lang, 'Saved to Scanned Products', 'Unter „Gescannte Produkte“ gespeichert'));
     } catch (e) {
@@ -209,19 +239,53 @@ export const BarcodeScannerView: React.FC<{ onBack: () => void }> = ({ onBack })
 
             <div className="flex gap-2">
               <button
+                disabled={aiEstimating}
                 onClick={() => setShowBaseMatchSheet(true)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold"
+                className="flex-1 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold disabled:opacity-40"
               >
-                {t(lang, 'Match Base Food', 'Basislebensmittel zuordnen')}
+                {hasGeminiKey ? t(lang, 'Match Base', 'Basis wählen') : t(lang, 'Match Base Food', 'Basislebensmittel zuordnen')}
               </button>
-              <button
-                onClick={() => setShowPortionSheet(true)}
-                className="flex-[1.3] py-2.5 rounded-xl bg-nutri-500 text-white text-xs font-bold flex items-center justify-center gap-1.5"
-              >
-                <Check className="w-4 h-4" />
-                {t(lang, 'Log Product', 'Erfassen')}
-              </button>
+              {hasGeminiKey && (
+                <button
+                  disabled={aiEstimating}
+                  onClick={async () => {
+                    setAiEstimating(true);
+                    try {
+                      const aiMicros = await estimateMicronutrientsWithGemini({
+                        food: foundFood,
+                        apiKey: profile.geminiApiKey,
+                      });
+                      const upgraded = applyAiMicronutrientEstimate(foundFood, aiMicros);
+                      const saved = await addFood(upgraded);
+                      setFoundFood(saved);
+                      showToast(
+                        t(
+                          lang,
+                          `Gemini AI estimated ${Object.keys(saved.nutrientsPer100.micronutrients).length} micros`,
+                          `Gemini KI schätzte ${Object.keys(saved.nutrientsPer100.micronutrients).length} Mikros`
+                        )
+                      );
+                    } catch (e) {
+                      showToast(e instanceof Error ? e.message : 'AI error');
+                    } finally {
+                      setAiEstimating(false);
+                    }
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-nutri-100 dark:bg-nutri-900/60 text-nutri-700 dark:text-nutri-300 text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-40"
+                >
+                  {aiEstimating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                  {t(lang, 'Estimate with AI', 'Mit KI schätzen')}
+                </button>
+              )}
             </div>
+
+            <button
+              onClick={() => setShowPortionSheet(true)}
+              className="w-full py-3 rounded-xl bg-nutri-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
+            >
+              <Check className="w-4 h-4" />
+              {t(lang, 'Log Product', 'Erfassen')}
+            </button>
           </div>
         )}
       </main>
