@@ -171,18 +171,89 @@ describe('NutriLearn iOS PWA Core Suite', () => {
     expect(sug.suggestions.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('produces Android-compatible JSON backups without leaking Gemini API keys', () => {
+  it('produces Android-compatible JSON backups without leaking Gemini API keys and imports Android schema cleanly', () => {
     const json = buildBackupJson({
       profile: { ...DEFAULT_USER_PROFILE, name: 'Matti', geminiApiKey: 'AIzaSecretDoNotLeak', language: 'GERMAN' },
       targets: defaultDailyTargets('MALE'),
       mealLogs: [],
-      foods: [],
-      progress: {} as Record<NutrientType, NutrientProgress>,
+      foods: [
+        {
+          id: 99,
+          name: 'Bio Kokoswasser',
+          brand: 'Alnatura',
+          category: 'Scanned Products',
+          per100Unit: 'ml',
+          defaultServingLabel: '250 ml',
+          defaultServingGrams: 250,
+          barcode: '4008400999001',
+          source: 'OPEN_FOOD_FACTS',
+          nutrientsPer100: { kcal: 19, proteinG: 0, carbsG: 4.2, fatG: 0, fiberG: 0, micronutrients: { POTASSIUM: 250 } },
+        },
+      ],
+      progress: {
+        VITAMIN_D: { type: 'VITAMIN_D', isMastered: true, lastReviewedAtMillis: 1700000000000 },
+      } as Record<NutrientType, NutrientProgress>,
     });
     expect(json).not.toContain('AIzaSecretDoNotLeak');
+    // Export includes Android's `nutrientType` and `servingLabel` / `servingGrams` for Web -> Android compatibility
+    expect(json).toContain('"nutrientType": "VITAMIN_D"');
+    expect(json).toContain('"servingLabel": "250 ml"');
+    expect(json).toContain('"servingGrams": 250');
+
     const parsed = parseBackupJson(json);
     expect(parsed.app).toBe('NutriLearn');
     expect(parsed.profile.language).toBe('GERMAN');
+    expect(parsed.learningProgress).toHaveLength(1);
+    expect(parsed.learningProgress[0].type).toBe('VITAMIN_D');
+
+    // Exact Android-exported backup format (`nutrientType`, `servingLabel`/`servingGrams`, `BALANCED`, no `onboardingCompleted`)
+    const androidBackupJson = JSON.stringify({
+      app: 'NutriLearn',
+      schemaVersion: 1,
+      exportedAtMillis: 1700000000000,
+      profile: {
+        name: 'Matti',
+        age: 26,
+        biologicalSex: 'MALE',
+        weightKg: 75,
+        heightCm: 178,
+        activityLevel: 'MODERATE',
+        goal: 'MAINTAIN',
+        themeMode: 'DARK',
+        aiSpeedMode: 'BALANCED',
+        language: 'GERMAN',
+      },
+      dailyTargets: defaultDailyTargets('MALE'),
+      mealLogs: [],
+      customFoods: [],
+      scannedProducts: [
+        {
+          barcode: '4008400999001',
+          name: 'Bio Kokoswasser',
+          brand: 'Alnatura',
+          servingLabel: '250 ml',
+          servingGrams: 250,
+          per100Unit: 'ml',
+          source: 'OPEN_FOOD_FACTS',
+          nutrientsPer100: { kcal: 19, proteinG: 0, carbsG: 4.2, fatG: 0, fiberG: 0, micronutrients: { POTASSIUM: 250 } },
+          cachedAtMillis: 1700000000000,
+        },
+      ],
+      learningProgress: [
+        { nutrientType: 'VITAMIN_D', isMastered: true, lastReviewedAtMillis: 1700000000000 },
+        { nutrientType: 'IRON', isMastered: false, lastReviewedAtMillis: null },
+      ],
+    });
+
+    const fromAndroid = parseBackupJson(androidBackupJson);
+    expect(fromAndroid.profile.onboardingCompleted).toBe(true);
+    expect(fromAndroid.profile.aiSpeedMode).toBe('FAST_FLASH');
+    expect(fromAndroid.scannedProducts[0].defaultServingLabel).toBe('250 ml');
+    expect(fromAndroid.scannedProducts[0].defaultServingGrams).toBe(250);
+    expect(fromAndroid.learningProgress).toEqual([
+      { type: 'VITAMIN_D', isMastered: true, lastReviewedAtMillis: 1700000000000 },
+      { type: 'IRON', isMastered: false, lastReviewedAtMillis: 0 },
+    ]);
   });
 
   it('closes Stage A-D dead zones (protein bars, water-heavy soups, dried fruit without fiber) & sorts meal slots by hour', () => {

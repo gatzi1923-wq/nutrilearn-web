@@ -200,10 +200,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       if (newMeals.length > 0) await insertMealLogs(newMeals);
 
+      const existingFoodKeys = new Set(
+        foods.map((f) => `${f.name.trim().toLowerCase()}|${f.source}`)
+      );
       let foodsImported = 0;
       for (const cf of payload.customFoods ?? []) {
-        await insertFood(cf);
-        foodsImported++;
+        const key = `${cf.name.trim().toLowerCase()}|${cf.source || 'CUSTOM'}`;
+        if (!existingFoodKeys.has(key)) {
+          await insertFood(cf);
+          existingFoodKeys.add(key);
+          foodsImported++;
+        }
       }
       for (const sp of payload.scannedProducts ?? []) {
         await insertFood({
@@ -220,13 +227,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         foodsImported++;
       }
       for (const lp of payload.learningProgress ?? []) {
-        await saveNutrientProgress(lp);
+        if (lp.type) {
+          await saveNutrientProgress(lp);
+        }
       }
 
       await reloadAll();
       return { mealsImported: newMeals.length, foodsImported };
     },
-    [mealLogs, profile.geminiApiKey, reloadAll]
+    [foods, mealLogs, profile.geminiApiKey, reloadAll]
   );
 
   const value = useMemo<AppContextValue>(

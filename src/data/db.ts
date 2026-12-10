@@ -152,15 +152,18 @@ export async function saveTargets(targets: DailyTargets): Promise<void> {
 
 export async function insertFood(food: Omit<FoodItem, 'id'> & { id?: number }): Promise<FoodItem> {
   const db = await openDb();
+  const { id: incomingId, ...foodWithoutId } = food;
+  const validId = typeof incomingId === 'number' && Number.isFinite(incomingId) && incomingId > 0 ? incomingId : undefined;
+
   // Deduplicate scanned products by barcode
-  if (food.barcode && !food.id) {
+  if (foodWithoutId.barcode && !validId) {
     const all = await txRequest<FoodItem[]>(db.transaction('foods', 'readonly').objectStore('foods').getAll());
-    const existing = all.find((f) => f.barcode === food.barcode);
+    const existing = all.find((f) => f.barcode === foodWithoutId.barcode);
     if (existing) {
       const updated: FoodItem = {
-        ...food,
+        ...foodWithoutId,
         id: existing.id,
-        category: existing.source === 'CUSTOM' && existing.category ? existing.category : food.category,
+        category: existing.source === 'CUSTOM' && existing.category ? existing.category : foodWithoutId.category,
       };
       const tx = db.transaction('foods', 'readwrite');
       tx.objectStore('foods').put(updated);
@@ -170,19 +173,22 @@ export async function insertFood(food: Omit<FoodItem, 'id'> & { id?: number }): 
   }
   const tx = db.transaction('foods', 'readwrite');
   const store = tx.objectStore('foods');
-  const id = (await txRequest(food.id ? store.put(food) : store.add(food))) as number;
+  const id = (await txRequest(
+    validId !== undefined ? store.put({ ...foodWithoutId, id: validId }) : store.add(foodWithoutId)
+  )) as number;
   await txDone(tx);
-  return { ...food, id };
+  return { ...foodWithoutId, id };
 }
 
-export async function insertMealLogs(entries: Array<Omit<MealLogEntry, 'id'>>): Promise<MealLogEntry[]> {
+export async function insertMealLogs(entries: Array<Omit<MealLogEntry, 'id'> & { id?: number }>): Promise<MealLogEntry[]> {
   const db = await openDb();
   const tx = db.transaction('mealLogs', 'readwrite');
   const store = tx.objectStore('mealLogs');
   const saved: MealLogEntry[] = [];
   for (const e of entries) {
-    const id = (await txRequest(store.add(e))) as number;
-    saved.push({ ...e, id });
+    const { id: _ignoredId, ...cleanEntry } = e;
+    const id = (await txRequest(store.add(cleanEntry))) as number;
+    saved.push({ ...cleanEntry, id });
   }
   await txDone(tx);
   return saved;
@@ -203,9 +209,14 @@ export async function deleteMealLog(id: number): Promise<void> {
 }
 
 export async function saveNutrientProgress(progress: NutrientProgress): Promise<void> {
+  if (!progress?.type) return;
   const db = await openDb();
   const tx = db.transaction('learningProgress', 'readwrite');
-  tx.objectStore('learningProgress').put(progress);
+  tx.objectStore('learningProgress').put({
+    type: progress.type,
+    isMastered: Boolean(progress.isMastered),
+    lastReviewedAtMillis: typeof progress.lastReviewedAtMillis === 'number' ? progress.lastReviewedAtMillis : 0,
+  });
   await txDone(tx);
 }
 
@@ -231,12 +242,23 @@ export function buildBackupJson(state: {
       name: f.name,
       brand: f.brand ?? null,
       per100Unit: f.per100Unit,
+      servingLabel: f.defaultServingLabel,
+      servingGrams: f.defaultServingGrams,
       defaultServingLabel: f.defaultServingLabel,
       defaultServingGrams: f.defaultServingGrams,
+      source: 'OPEN_FOOD_FACTS' as const,
       nutrientsPer100: f.nutrientsPer100,
       cachedAtMillis: Date.now(),
     }));
-  const payload: NutriLearnBackupPayload = {
+  const learningProgress = Object.values(state.progress)
+    .filter((p) => Boolean(p?.type))
+    .map((p) => ({
+      type: p.type,
+      nutrientType: p.type,
+      isMastered: Boolean(p.isMastered),
+      lastReviewedAtMillis: p.lastReviewedAtMillis ?? 0,
+    }));
+  const payload = {
     schemaVersion: 1,
     app: 'NutriLearn',
     exportedAtMillis: Date.now(),
@@ -245,18 +267,139 @@ export function buildBackupJson(state: {
     mealLogs: state.mealLogs.map(({ id: _id, foodId: _fid, photoUri: _p, ...rest }) => rest),
     customFoods,
     scannedProducts,
-    learningProgress: Object.values(state.progress),
+    learningProgress,
   };
   return JSON.stringify(payload, null, 2);
 }
 
+function normalizeAiSpeedMode(raw: unknown): UserProfile['aiSpeedMode'] {
+  if (raw === 'ULTRA_FAST' || raw === 'ULTRA_FAST_LITE') return 'ULTRA_FAST_LITE';
+  if (raw === 'DEEP_HYDROGEN') return 'DEEP_HYDROGEN';
+  return 'FAST_FLASH';
+}
+
+function normalizeNutrientProfile(raw: unknown): FoodItem['nutrientsPer100'] {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    kcal: Number(obj.kcal ?? 0) || 0,
+    proteinG: Number(obj.proteinG ?? 0) || 0,
+    carbsG: Number(obj.carbsG ?? 0) || 0,
+    fatG: Number(obj.fatG ?? 0) || 0,
+    fiberG: Number(obj.fiberG ?? 0) || 0,
+    micronutrients:
+      obj.micronutrients && typeof obj.micronutrients === 'object'
+        ? (obj.micronutrients as FoodItem['nutrientsPer100']['micronutrients'])
+        : {},
+    micronutrientNote: typeof obj.micronutrientNote === 'string' ? obj.micronutrientNote : null,
+  };
+}
+
 export function parseBackupJson(raw: string): NutriLearnBackupPayload {
-  const parsed = JSON.parse(raw) as Partial<NutriLearnBackupPayload>;
+  const parsed = JSON.parse(raw) as Record<string, unknown>;
   if (parsed.app !== 'NutriLearn') {
     throw new Error('Not a valid NutriLearn backup JSON file.');
   }
-  if (!parsed.schemaVersion || parsed.schemaVersion > 1) {
+  const schemaVersion = Number(parsed.schemaVersion ?? 0);
+  if (!schemaVersion || schemaVersion > 1) {
     throw new Error('Unsupported backup schema version.');
   }
-  return parsed as NutriLearnBackupPayload;
+
+  const rawProfile = (parsed.profile && typeof parsed.profile === 'object'
+    ? parsed.profile
+    : {}) as Record<string, unknown>;
+  const { geminiApiKey: _ignoredKey, ...safeRawProfile } = rawProfile;
+  const profile: Omit<UserProfile, 'geminiApiKey'> = {
+    ...DEFAULT_USER_PROFILE,
+    ...(safeRawProfile as Partial<Omit<UserProfile, 'geminiApiKey'>>),
+    aiSpeedMode: normalizeAiSpeedMode(rawProfile.aiSpeedMode),
+    onboardingCompleted: true,
+  };
+
+  const rawTargets = parsed.dailyTargets as Partial<DailyTargets> | undefined;
+  const fallbackTargets = defaultDailyTargets(profile.biologicalSex);
+  const dailyTargets: DailyTargets = {
+    kcal: Number(rawTargets?.kcal ?? fallbackTargets.kcal) || fallbackTargets.kcal,
+    proteinG: Number(rawTargets?.proteinG ?? fallbackTargets.proteinG) || fallbackTargets.proteinG,
+    carbsG: Number(rawTargets?.carbsG ?? fallbackTargets.carbsG) || fallbackTargets.carbsG,
+    fatG: Number(rawTargets?.fatG ?? fallbackTargets.fatG) || fallbackTargets.fatG,
+    fiberG: Number(rawTargets?.fiberG ?? fallbackTargets.fiberG) || fallbackTargets.fiberG,
+    micronutrientRdas: {
+      ...fallbackTargets.micronutrientRdas,
+      ...(rawTargets?.micronutrientRdas ?? {}),
+    },
+  };
+
+  const mealLogs = Array.isArray(parsed.mealLogs)
+    ? parsed.mealLogs
+        .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+        .map((m) => ({
+          epochDay: Number(m.epochDay ?? 0),
+          loggedAtMillis: Number(m.loggedAtMillis ?? Date.now()),
+          mealSlot: (m.mealSlot as MealLogEntry['mealSlot']) || 'SNACK',
+          foodName: String(m.foodName ?? 'Meal'),
+          gramsOrMl: Number(m.gramsOrMl ?? 100) || 100,
+          unit: String(m.unit ?? 'g'),
+          mixSummary: typeof m.mixSummary === 'string' ? m.mixSummary : null,
+          nutrients: normalizeNutrientProfile(m.nutrients),
+        }))
+    : [];
+
+  const customFoods = Array.isArray(parsed.customFoods)
+    ? parsed.customFoods
+        .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object' && f.name))
+        .map((f) => ({
+          name: String(f.name),
+          brand: typeof f.brand === 'string' ? f.brand : null,
+          category: String(f.category ?? 'Custom Foods'),
+          per100Unit: String(f.per100Unit ?? 'g'),
+          defaultServingLabel: String(f.defaultServingLabel ?? '100 g'),
+          defaultServingGrams: Number(f.defaultServingGrams ?? 100) || 100,
+          barcode: typeof f.barcode === 'string' ? f.barcode : null,
+          source: (f.source as FoodItem['source']) || 'CUSTOM',
+          nutrientsPer100: normalizeNutrientProfile(f.nutrientsPer100),
+        }))
+    : [];
+
+  const scannedProducts = Array.isArray(parsed.scannedProducts)
+    ? parsed.scannedProducts
+        .filter((sp): sp is Record<string, unknown> => Boolean(sp && typeof sp === 'object' && sp.barcode && sp.name))
+        .map((sp) => ({
+          barcode: String(sp.barcode),
+          name: String(sp.name),
+          brand: typeof sp.brand === 'string' ? sp.brand : null,
+          per100Unit: String(sp.per100Unit ?? 'g'),
+          defaultServingLabel: String(sp.defaultServingLabel ?? sp.servingLabel ?? '100 g'),
+          defaultServingGrams: Number(sp.defaultServingGrams ?? sp.servingGrams ?? 100) || 100,
+          nutrientsPer100: normalizeNutrientProfile(sp.nutrientsPer100),
+          cachedAtMillis: Number(sp.cachedAtMillis ?? Date.now()) || Date.now(),
+        }))
+    : [];
+
+  // Android exports `nutrientType`, while Web stores under keyPath `type`
+  const learningProgress: NutrientProgress[] = Array.isArray(parsed.learningProgress)
+    ? parsed.learningProgress
+        .filter((lp): lp is Record<string, unknown> => Boolean(lp && typeof lp === 'object'))
+        .map((lp) => {
+          const nutrientKey = (lp.type ?? lp.nutrientType) as NutrientType | undefined;
+          if (!nutrientKey || typeof nutrientKey !== 'string') return null;
+          return {
+            type: nutrientKey,
+            isMastered: Boolean(lp.isMastered),
+            lastReviewedAtMillis: typeof lp.lastReviewedAtMillis === 'number' ? lp.lastReviewedAtMillis : 0,
+          };
+        })
+        .filter((lp): lp is NutrientProgress => lp !== null)
+    : [];
+
+  return {
+    schemaVersion,
+    app: 'NutriLearn',
+    exportedAtMillis: Number(parsed.exportedAtMillis ?? Date.now()) || Date.now(),
+    profile,
+    dailyTargets,
+    mealLogs,
+    customFoods,
+    scannedProducts,
+    learningProgress,
+  };
 }
