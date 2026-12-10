@@ -17,11 +17,14 @@ import {
   rescaleMealEntry,
 } from './nutritionCalculator';
 import {
+  buildTextOnlyUserPrompt,
   buildVisionUserPrompt,
   extractInteractionOutputText,
   GEMINI_INTERACTIONS_URL,
+  mergeDictatedText,
   parseMicroEstimateJson,
   resolveModelConfig,
+  TEXT_ONLY_SYSTEM_PROMPT,
 } from '../services/geminiApi';
 import { mapOffResponseToFood } from '../services/openFoodFacts';
 import type { FoodItem, MealLogEntry, NutrientProgress, NutrientType } from './types';
@@ -233,5 +236,24 @@ describe('NutriLearn iOS PWA Core Suite', () => {
     for (let h = 18; h <= 21; h++) expect(mealSlotForHour(h)).toBe('DINNER');
     for (const h of [22, 23, 0, 1, 2, 3, 4]) expect(mealSlotForHour(h)).toBe('SNACK');
     expect(MEAL_SLOT_DISPLAY_ORDER).toEqual(['BREAKFAST', 'LUNCH', 'SNACK', 'DINNER']);
+  });
+
+  it('builds photo-free EN/DE meal description prompts and merges dictated text cleanly', () => {
+    expect(TEXT_ONLY_SYSTEM_PROMPT).toContain('no photo is attached');
+    const en = buildTextOnlyUserPrompt('ENGLISH', '  Two scrambled eggs and sourdough toast  ');
+    expect(en).toContain('User meal description:');
+    expect(en).toContain('Two scrambled eggs and sourdough toast');
+    expect(en).not.toContain('meal photo');
+
+    const de = buildTextOnlyUserPrompt('GERMAN', 'Eine Schüssel rote Linsensuppe');
+    expect(de).toContain('German (Deutsch)');
+    expect(de).toContain('Eine Schüssel rote Linsensuppe');
+
+    expect(mergeDictatedText('', '  Red lentil soup  ')).toBe('Red lentil soup');
+    expect(mergeDictatedText('Red lentil soup', 'with two slices of bread')).toBe(
+      'Red lentil soup with two slices of bread'
+    );
+    expect(mergeDictatedText('Red lentil soup ', 'and orange juice')).toBe('Red lentil soup and orange juice');
+    expect(mergeDictatedText('Existing note', '   ')).toBe('Existing note');
   });
 });

@@ -192,10 +192,33 @@ export function buildVisionUserPrompt(language: AppLanguage, userContext = ''): 
   return `${base}\n\nUser-provided meal context: "${cleaned}"\nUse this description as authoritative context to accurately identify visually ambiguous, blended, or hidden ingredients (such as soup bases, legumes, smoothies, sauces, milk types, or cooking oils) while estimating portion grams from the photo.`;
 }
 
+export function buildTextOnlyUserPrompt(language: AppLanguage, mealDescription: string): string {
+  const cleaned = mealDescription.trim();
+  const instruction =
+    language === 'GERMAN'
+      ? 'Estimate each food item and drink described in this meal with realistic grams, macros, and top 5-8 key micronutrients. Write meal_title and every item name in natural German (Deutsch), while keeping all JSON keys and key_micronutrients keys in exact English schema format.'
+      : 'Estimate each food item and drink described in this meal with realistic grams, macros, and top 5-8 key micronutrients.';
+  return `${instruction}\n\nUser meal description: "${cleaned}"`;
+}
+
+export function mergeDictatedText(existing: string, spoken: string): string {
+  const cleanedSpoken = spoken.trim();
+  if (!cleanedSpoken) return existing;
+  if (!existing.trim()) return cleanedSpoken;
+  return /\s$/.test(existing) ? `${existing}${cleanedSpoken}` : `${existing} ${cleanedSpoken}`;
+}
+
 const VISION_SYSTEM_PROMPT = `You are a clinical nutritionist and food-vision analyst.
 Inspect the meal photo carefully and return ONLY valid JSON matching the schema.
 If the user provides an optional description or context note (e.g. naming a soup, stew, smoothie, sauce, milk type, or cooking oil), treat it as authoritative guidance for identifying visually ambiguous or blended ingredients while still estimating realistic portion sizes from the photo.
 Use canonical micronutrient keys: vitamin_a_mcg, vitamin_b1_mg, vitamin_b2_mg, vitamin_b3_mg, vitamin_b5_mg, vitamin_b6_mg, vitamin_b7_mcg, vitamin_b9_mcg, vitamin_b12_mcg, vitamin_c_mg, vitamin_d_mcg, vitamin_e_mg, vitamin_k_mcg, calcium_mg, phosphorus_mg, potassium_mg, sodium_mg, magnesium_mg, iron_mg, zinc_mg, iodine_mcg, selenium_mcg, copper_mg, manganese_mg.
+Do not wrap JSON in markdown fences or include prose.`;
+
+export const TEXT_ONLY_SYSTEM_PROMPT = `You are a clinical nutritionist and dietary intake analyst.
+The user will describe a meal or drink in natural or spoken/dictated text (no photo is attached). Return ONLY valid JSON matching the schema.
+Parse conversational or voice-dictated descriptions gracefully (ignoring filler words and speech-to-text quirks).
+Honor any explicit quantities or weights (e.g. "250g", "2 eggs", "300 ml"). When quantities are qualitative or omitted (e.g. "a bowl", "a handful", "a slice", "a large latte"), infer realistic standard adult serving weights in grams.
+Break composite meals (e.g. lentil soup, chicken curry with rice, pasta bolognese, smoothies, Döner Kebab) into recognizable individual ingredients or logical components with realistic cooked/prepared gram estimates, confidence scores (0.0 to 1.0), macros (kcal, protein_g, carbs_g, fat_g, fiber_g), and 5-8+ key_micronutrients per item using canonical keys: vitamin_a_mcg, vitamin_b1_mg, vitamin_b2_mg, vitamin_b3_mg, vitamin_b5_mg, vitamin_b6_mg, vitamin_b7_mcg, vitamin_b9_mcg, vitamin_b12_mcg, vitamin_c_mg, vitamin_d_mcg, vitamin_e_mg, vitamin_k_mcg, calcium_mg, phosphorus_mg, potassium_mg, sodium_mg, magnesium_mg, iron_mg, zinc_mg, iodine_mcg, selenium_mcg, copper_mg, manganese_mg.
 Do not wrap JSON in markdown fences or include prose.`;
 
 const CHEF_SYSTEM_PROMPT = `You are a clinical nutritionist and culinary chef.
@@ -382,31 +405,7 @@ export function getDemoVisionAnalysis(language: AppLanguage, photoUri?: string |
   };
 }
 
-export async function analyzeMealPhotoWithGemini(params: {
-  file: File;
-  apiKey: string;
-  speedMode: AiSpeedMode;
-  language: AppLanguage;
-  userContext: string;
-}): Promise<MealVisionAnalysis> {
-  const { base64, dataUrl } = await compressImageFileToJpegBase64(params.file);
-  const key = params.apiKey.trim();
-  if (!key) {
-    return getDemoVisionAnalysis(params.language, dataUrl);
-  }
-
-  const prompt = buildVisionUserPrompt(params.language, params.userContext);
-  const { rawText, modelUsed } = await callGeminiInteractions({
-    apiKey: key,
-    speedMode: params.speedMode,
-    systemInstruction: VISION_SYSTEM_PROMPT,
-    content: [
-      { type: 'text', text: prompt },
-      { type: 'image', data: base64, mime_type: 'image/jpeg' },
-    ],
-    schema: MEAL_VISION_SCHEMA,
-  });
-
+function parseMealVisionResponse(rawText: string, photoUri: string | null, modelUsed: string): MealVisionAnalysis {
   const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
   const parsed = JSON.parse(cleaned);
 
@@ -435,10 +434,65 @@ export async function analyzeMealPhotoWithGemini(params: {
   return {
     mealTitle: String(parsed.meal_title ?? 'Analyzed Meal'),
     items,
-    photoUri: dataUrl,
+    photoUri,
     modelUsed,
     isDemo: false,
   };
+}
+
+export async function analyzeMealPhotoWithGemini(params: {
+  file: File;
+  apiKey: string;
+  speedMode: AiSpeedMode;
+  language: AppLanguage;
+  userContext: string;
+}): Promise<MealVisionAnalysis> {
+  const { base64, dataUrl } = await compressImageFileToJpegBase64(params.file);
+  const key = params.apiKey.trim();
+  if (!key) {
+    return getDemoVisionAnalysis(params.language, dataUrl);
+  }
+
+  const prompt = buildVisionUserPrompt(params.language, params.userContext);
+  const { rawText, modelUsed } = await callGeminiInteractions({
+    apiKey: key,
+    speedMode: params.speedMode,
+    systemInstruction: VISION_SYSTEM_PROMPT,
+    content: [
+      { type: 'text', text: prompt },
+      { type: 'image', data: base64, mime_type: 'image/jpeg' },
+    ],
+    schema: MEAL_VISION_SCHEMA,
+  });
+
+  return parseMealVisionResponse(rawText, dataUrl, modelUsed);
+}
+
+export async function analyzeMealDescriptionWithGemini(params: {
+  description: string;
+  apiKey: string;
+  speedMode: AiSpeedMode;
+  language: AppLanguage;
+}): Promise<MealVisionAnalysis> {
+  const cleaned = params.description.trim();
+  if (!cleaned) {
+    throw new Error('Meal description cannot be empty');
+  }
+  const key = params.apiKey.trim();
+  if (!key) {
+    return getDemoVisionAnalysis(params.language, null);
+  }
+
+  const prompt = buildTextOnlyUserPrompt(params.language, cleaned);
+  const { rawText, modelUsed } = await callGeminiInteractions({
+    apiKey: key,
+    speedMode: params.speedMode,
+    systemInstruction: TEXT_ONLY_SYSTEM_PROMPT,
+    content: [{ type: 'text', text: prompt }],
+    schema: MEAL_VISION_SCHEMA,
+  });
+
+  return parseMealVisionResponse(rawText, null, modelUsed);
 }
 
 export async function generateAiChefMeals(params: {

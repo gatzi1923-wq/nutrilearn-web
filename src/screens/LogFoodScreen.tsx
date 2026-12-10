@@ -80,8 +80,8 @@ export const LogFoodScreen: React.FC<{
             className="p-3 rounded-2xl bg-white dark:bg-[#16201b] border border-slate-200/80 dark:border-slate-800 flex flex-col items-center justify-center text-center gap-1 active:scale-95 transition"
           >
             <Camera className="w-5 h-5 text-nutri-600 dark:text-nutri-400" />
-            <div className="font-bold text-xs">{t(lang, 'Snap Photo', 'Foto')}</div>
-            <div className="text-[10px] text-slate-500">{t(lang, 'AI Vision', 'KI-Analyse')}</div>
+            <div className="font-bold text-xs">{t(lang, 'AI Meal', 'KI-Mahlzeit')}</div>
+            <div className="text-[10px] text-slate-500">{t(lang, 'Photo & Text', 'Foto & Text')}</div>
           </button>
         </div>
 
