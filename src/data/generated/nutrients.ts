@@ -210,7 +210,32 @@ export const NUTRIENT_DEFINITIONS: NutrientDefinition[] = [
     "aliases": [
       "vitamin_k_mcg",
       "vitamin_k_ug",
-      "vit_k_mcg"
+      "vit_k_mcg",
+      "vitamin_k1_mcg",
+      "vitamin_k1_ug",
+      "vit_k1_mcg",
+      "vitamin_k2_mcg",
+      "vitamin_k2_ug",
+      "vit_k2_mcg",
+      "phylloquinone_mcg",
+      "phylloquinone",
+      "menaquinone_mcg",
+      "menaquinone",
+      "menaquinone_4_mcg",
+      "menaquinone_4",
+      "menaquinone_7_mcg",
+      "menaquinone_7",
+      "mk4_mcg",
+      "mk7_mcg",
+      "mk_4_mcg",
+      "mk_7_mcg",
+      "mk4",
+      "mk7",
+      "mk_4",
+      "mk_7",
+      "vitamin_k1",
+      "vitamin_k2",
+      "vitamin_k"
     ]
   },
   {

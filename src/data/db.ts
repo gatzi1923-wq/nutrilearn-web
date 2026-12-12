@@ -97,6 +97,28 @@ export async function loadInitialState(): Promise<{
     await txDone(tx);
   }
 
+  // 1a. Silently refresh existing SEEDED foods when curated nutrient data improves
+  // (e.g., adding Vitamin K2 menaquinones to cheeses, eggs, dairy, meats & fermented foods),
+  // preserving existing IDs and never touching CUSTOM or OPEN_FOOD_FACTS items.
+  const seedByName = new Map(SEEDED_FOODS.map((s) => [s.name, s]));
+  const updatedSeeds: FoodItem[] = [];
+  for (const existing of existingFoods) {
+    if (existing.source !== 'SEEDED') continue;
+    const latest = seedByName.get(existing.name);
+    if (!latest) continue;
+    if (JSON.stringify(existing.nutrientsPer100) !== JSON.stringify(latest.nutrientsPer100)) {
+      updatedSeeds.push({ ...latest, id: existing.id });
+    }
+  }
+  if (updatedSeeds.length > 0) {
+    const tx = db.transaction('foods', 'readwrite');
+    const store = tx.objectStore('foods');
+    for (const item of updatedSeeds) {
+      store.put(item);
+    }
+    await txDone(tx);
+  }
+
   // 1b. Silently re-enrich previously scanned OpenFoodFacts items that had <= 2 micros
   const staleScanned = existingFoods.filter(isStaleUnenriched);
   if (staleScanned.length > 0) {

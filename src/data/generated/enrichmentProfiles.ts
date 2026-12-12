@@ -17,7 +17,7 @@ export const GENERIC_FOOD_GROUPS: Record<string, GenericFoodGroupDef> = {
       "VITAMIN_B12": 0.45,
       "VITAMIN_D": 0.2,
       "VITAMIN_E": 0.05,
-      "VITAMIN_K": 0.2,
+      "VITAMIN_K": 1.5,
       "CALCIUM": 118,
       "PHOSPHORUS": 110,
       "POTASSIUM": 145,
@@ -46,7 +46,7 @@ export const GENERIC_FOOD_GROUPS: Record<string, GenericFoodGroupDef> = {
       "VITAMIN_B12": 1.1,
       "VITAMIN_D": 0.4,
       "VITAMIN_E": 0.45,
-      "VITAMIN_K": 2.5,
+      "VITAMIN_K": 32,
       "CALCIUM": 580,
       "PHOSPHORUS": 430,
       "POTASSIUM": 95,
@@ -75,7 +75,7 @@ export const GENERIC_FOOD_GROUPS: Record<string, GenericFoodGroupDef> = {
       "VITAMIN_B12": 1.2,
       "VITAMIN_D": 0.2,
       "VITAMIN_E": 0.32,
-      "VITAMIN_K": 1.2,
+      "VITAMIN_K": 9,
       "CALCIUM": 14,
       "PHOSPHORUS": 215,
       "POTASSIUM": 310,
@@ -558,7 +558,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_C": 0.5,
       "VITAMIN_D": 0.1,
       "VITAMIN_E": 0.06,
-      "VITAMIN_K": 0.2,
+      "VITAMIN_K": 1.5,
       "CALCIUM": 121,
       "PHOSPHORUS": 95,
       "POTASSIUM": 155,
@@ -596,7 +596,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_C": 0.3,
       "VITAMIN_D": 0.05,
       "VITAMIN_E": 0.03,
-      "VITAMIN_K": 0.1,
+      "VITAMIN_K": 0.9,
       "CALCIUM": 73,
       "PHOSPHORUS": 57,
       "POTASSIUM": 93,
@@ -635,7 +635,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_C": 0,
       "VITAMIN_D": 0.1,
       "VITAMIN_E": 0.04,
-      "VITAMIN_K": 0.2,
+      "VITAMIN_K": 1.2,
       "CALCIUM": 115,
       "PHOSPHORUS": 137,
       "POTASSIUM": 141,
@@ -683,7 +683,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_C": 0,
       "VITAMIN_D": 1.3,
       "VITAMIN_E": 0.07,
-      "VITAMIN_K": 0.3,
+      "VITAMIN_K": 1.2,
       "CALCIUM": 113,
       "PHOSPHORUS": 84,
       "POTASSIUM": 132,
@@ -723,7 +723,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_C": 0,
       "VITAMIN_D": 0.1,
       "VITAMIN_E": 0.05,
-      "VITAMIN_K": 0.2,
+      "VITAMIN_K": 1.5,
       "CALCIUM": 103,
       "PHOSPHORUS": 148,
       "POTASSIUM": 120,
@@ -774,7 +774,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_C": 0,
       "VITAMIN_D": 0.6,
       "VITAMIN_E": 0.71,
-      "VITAMIN_K": 2.8,
+      "VITAMIN_K": 35,
       "CALCIUM": 721,
       "PHOSPHORUS": 512,
       "POTASSIUM": 98,
@@ -817,7 +817,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_C": 0,
       "VITAMIN_D": 0.1,
       "VITAMIN_E": 0.42,
-      "VITAMIN_K": 1.6,
+      "VITAMIN_K": 8.5,
       "CALCIUM": 18,
       "PHOSPHORUS": 219,
       "POTASSIUM": 356,
@@ -857,7 +857,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_C": 1.9,
       "VITAMIN_D": 1.2,
       "VITAMIN_E": 0.46,
-      "VITAMIN_K": 3.9,
+      "VITAMIN_K": 14,
       "CALCIUM": 6,
       "PHOSPHORUS": 497,
       "POTASSIUM": 352,
@@ -898,7 +898,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_C": 0,
       "VITAMIN_D": 0.2,
       "VITAMIN_E": 0.35,
-      "VITAMIN_K": 3.2,
+      "VITAMIN_K": 32,
       "CALCIUM": 12,
       "PHOSPHORUS": 188,
       "POTASSIUM": 238,
@@ -942,7 +942,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_C": 0,
       "VITAMIN_D": 0.1,
       "VITAMIN_E": 0.27,
-      "VITAMIN_K": 0.3,
+      "VITAMIN_K": 9.5,
       "CALCIUM": 15,
       "PHOSPHORUS": 228,
       "POTASSIUM": 256,
@@ -985,7 +985,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_C": 0,
       "VITAMIN_D": 2.2,
       "VITAMIN_E": 1.03,
-      "VITAMIN_K": 0.3,
+      "VITAMIN_K": 13,
       "CALCIUM": 50,
       "PHOSPHORUS": 172,
       "POTASSIUM": 126,
@@ -1670,7 +1670,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_C": 14.7,
       "VITAMIN_D": 0,
       "VITAMIN_E": 0.14,
-      "VITAMIN_K": 13,
+      "VITAMIN_K": 18,
       "CALCIUM": 30,
       "PHOSPHORUS": 20,
       "POTASSIUM": 170,
@@ -2526,7 +2526,8 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "IODINE": 24,
       "SELENIUM": 9.5,
       "COPPER": 0.02,
-      "MANGANESE": 0.01
+      "MANGANESE": 0.01,
+      "VITAMIN_K": 2.5
     }
   },
   {
@@ -2555,7 +2556,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_B12": 2.28,
       "VITAMIN_D": 0.4,
       "VITAMIN_E": 0.19,
-      "VITAMIN_K": 2.3,
+      "VITAMIN_K": 10,
       "CALCIUM": 505,
       "PHOSPHORUS": 354,
       "POTASSIUM": 76,
@@ -2595,7 +2596,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_B12": 0.42,
       "VITAMIN_D": 0.4,
       "VITAMIN_E": 0.65,
-      "VITAMIN_K": 2.5,
+      "VITAMIN_K": 10,
       "CALCIUM": 98,
       "PHOSPHORUS": 106,
       "POTASSIUM": 138,
@@ -2631,7 +2632,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_B12": 0.17,
       "VITAMIN_D": 1.5,
       "VITAMIN_E": 2.32,
-      "VITAMIN_K": 7,
+      "VITAMIN_K": 21,
       "CALCIUM": 24,
       "PHOSPHORUS": 24,
       "POTASSIUM": 24,
@@ -2677,7 +2678,8 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "IRON": 0.05,
       "ZINC": 0.42,
       "IODINE": 26,
-      "SELENIUM": 3
+      "SELENIUM": 3,
+      "VITAMIN_K": 2.5
     }
   },
   {
@@ -3024,7 +3026,8 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "IODINE": 5,
       "SELENIUM": 36,
       "COPPER": 0.08,
-      "MANGANESE": 0.01
+      "MANGANESE": 0.01,
+      "VITAMIN_K": 9
     }
   },
   {
@@ -3063,7 +3066,8 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "IODINE": 6,
       "SELENIUM": 30,
       "COPPER": 0.07,
-      "MANGANESE": 0.02
+      "MANGANESE": 0.02,
+      "VITAMIN_K": 4.5
     }
   },
   {
@@ -3919,7 +3923,7 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "VITAMIN_B12": 0.38,
       "VITAMIN_C": 2.5,
       "VITAMIN_E": 0.9,
-      "VITAMIN_K": 4.5,
+      "VITAMIN_K": 9,
       "CALCIUM": 172,
       "PHOSPHORUS": 185,
       "POTASSIUM": 175,
@@ -4401,6 +4405,40 @@ export const REFERENCE_MICRO_PROFILES: ReferenceMicroProfile[] = [
       "SELENIUM": 4.5,
       "COPPER": 0.04,
       "MANGANESE": 0.06
+    }
+  },
+  {
+    "id": "natto",
+    "displayName": "Natto (Fermented Soybeans)",
+    "categoryTags": [
+      "en:natto",
+      "en:fermented-soybeans"
+    ],
+    "keywords": [
+      "natto",
+      "fermented soybeans",
+      "fermentierte sojabohnen"
+    ],
+    "microsPer100": {
+      "VITAMIN_B1": 0.16,
+      "VITAMIN_B2": 0.19,
+      "VITAMIN_B3": 0,
+      "VITAMIN_B5": 0.22,
+      "VITAMIN_B6": 0.13,
+      "VITAMIN_B9": 8,
+      "VITAMIN_C": 13,
+      "VITAMIN_E": 0.01,
+      "VITAMIN_K": 950,
+      "CALCIUM": 217,
+      "PHOSPHORUS": 174,
+      "POTASSIUM": 729,
+      "SODIUM": 7,
+      "MAGNESIUM": 115,
+      "IRON": 8.6,
+      "ZINC": 3.03,
+      "SELENIUM": 8.8,
+      "COPPER": 0.67,
+      "MANGANESE": 1.53
     }
   }
 ];

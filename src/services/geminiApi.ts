@@ -38,6 +38,11 @@ for (const def of NUTRIENT_DEFINITIONS) {
   }
 }
 
+export function resolveNutrientAlias(rawKey: string): NutrientType | undefined {
+  const normalized = rawKey.trim().toLowerCase().replace(/[-\s]+/g, '_');
+  return ALIAS_TO_NUTRIENT[normalized];
+}
+
 const CANONICAL_MICRONUTRIENTS_SCHEMA = {
   type: 'object',
   properties: Object.fromEntries(
@@ -132,8 +137,9 @@ const MICRO_ESTIMATE_SCHEMA = {
   required: ['micronutrients_per_100'],
 };
 
-const MICRO_ESTIMATE_SYSTEM_PROMPT = `You are a clinical nutritionist using USDA and German BLS food composition databases.
+export const MICRO_ESTIMATE_SYSTEM_PROMPT = `You are a clinical nutritionist using USDA and German BLS food composition databases.
 Given a packaged food or drink's name, brand, macros per 100g/100ml, and optional ingredients, estimate realistic micronutrients per 100g/100ml in valid JSON matching the schema.
+For vitamin_k_mcg, always include BOTH Vitamin K1 (phylloquinone in plant foods/oils) AND Vitamin K2 (menaquinones MK-4 through MK-10 in eggs, aged/soft cheeses, butter, dark poultry, meat, liver, natto, fermented dairy/sauerkraut, or K2-fortified products).
 Return an empty micronutrients_per_100 object ONLY if the product genuinely contains negligible micronutrients (such as pure white sugar, plain water, diet soda, or cola).
 Never invent absurdly high values; stay realistic for a 100g/100ml serving. Do not include markdown fences or prose.`;
 
@@ -143,11 +149,12 @@ export function parseMicroEstimateJson(rawJson: string): Partial<Record<Nutrient
   const raw = parsed.micronutrients_per_100 ?? {};
   const result: Partial<Record<NutrientType, number>> = {};
   for (const [k, v] of Object.entries(raw)) {
-    const type = ALIAS_TO_NUTRIENT[k.toLowerCase().trim()];
+    const type = resolveNutrientAlias(k);
     const num = typeof v === 'number' ? v : Number(v);
     if (type && Number.isFinite(num) && num > 0) {
       const maxSane = NUTRIENT_BY_ID[type].defaultMaleRda * 15;
-      result[type] = Math.min(num, maxSane);
+      const combined = (result[type] ?? 0) + num;
+      result[type] = Math.min(combined, maxSane);
     }
   }
   return result;
@@ -208,10 +215,11 @@ export function mergeDictatedText(existing: string, spoken: string): string {
   return /\s$/.test(existing) ? `${existing}${cleanedSpoken}` : `${existing} ${cleanedSpoken}`;
 }
 
-const VISION_SYSTEM_PROMPT = `You are a clinical nutritionist and food-vision analyst.
+export const VISION_SYSTEM_PROMPT = `You are a clinical nutritionist and food-vision analyst.
 Inspect the meal photo carefully and return ONLY valid JSON matching the schema.
 If the user provides an optional description or context note (e.g. naming a soup, stew, smoothie, sauce, milk type, or cooking oil), treat it as authoritative guidance for identifying visually ambiguous or blended ingredients while still estimating realistic portion sizes from the photo.
 Use canonical micronutrient keys: vitamin_a_mcg, vitamin_b1_mg, vitamin_b2_mg, vitamin_b3_mg, vitamin_b5_mg, vitamin_b6_mg, vitamin_b7_mcg, vitamin_b9_mcg, vitamin_b12_mcg, vitamin_c_mg, vitamin_d_mcg, vitamin_e_mg, vitamin_k_mcg, calcium_mg, phosphorus_mg, potassium_mg, sodium_mg, magnesium_mg, iron_mg, zinc_mg, iodine_mcg, selenium_mcg, copper_mg, manganese_mg.
+For vitamin_k_mcg, always include BOTH Vitamin K1 (phylloquinone in leafy greens, vegetables, and plant oils) AND Vitamin K2 (menaquinones MK-4 through MK-10 in eggs, aged/soft cheeses, butter, dark poultry, beef, pork, liver, natto, and fermented dairy/sauerkraut).
 Do not wrap JSON in markdown fences or include prose.`;
 
 export const TEXT_ONLY_SYSTEM_PROMPT = `You are a clinical nutritionist and dietary intake analyst.
@@ -219,11 +227,12 @@ The user will describe a meal or drink in natural or spoken/dictated text (no ph
 Parse conversational or voice-dictated descriptions gracefully (ignoring filler words and speech-to-text quirks).
 Honor any explicit quantities or weights (e.g. "250g", "2 eggs", "300 ml"). When quantities are qualitative or omitted (e.g. "a bowl", "a handful", "a slice", "a large latte"), infer realistic standard adult serving weights in grams.
 Break composite meals (e.g. lentil soup, chicken curry with rice, pasta bolognese, smoothies, Döner Kebab) into recognizable individual ingredients or logical components with realistic cooked/prepared gram estimates, confidence scores (0.0 to 1.0), macros (kcal, protein_g, carbs_g, fat_g, fiber_g), and 5-8+ key_micronutrients per item using canonical keys: vitamin_a_mcg, vitamin_b1_mg, vitamin_b2_mg, vitamin_b3_mg, vitamin_b5_mg, vitamin_b6_mg, vitamin_b7_mcg, vitamin_b9_mcg, vitamin_b12_mcg, vitamin_c_mg, vitamin_d_mcg, vitamin_e_mg, vitamin_k_mcg, calcium_mg, phosphorus_mg, potassium_mg, sodium_mg, magnesium_mg, iron_mg, zinc_mg, iodine_mcg, selenium_mcg, copper_mg, manganese_mg.
+For vitamin_k_mcg, always include BOTH Vitamin K1 (phylloquinone in leafy greens, vegetables, and plant oils) AND Vitamin K2 (menaquinones MK-4 through MK-10 in eggs, aged/soft cheeses, butter, dark poultry, beef, pork, liver, natto, and fermented dairy/sauerkraut).
 Do not wrap JSON in markdown fences or include prose.`;
 
-const CHEF_SYSTEM_PROMPT = `You are a clinical nutritionist and culinary chef.
+export const CHEF_SYSTEM_PROMPT = `You are a clinical nutritionist and culinary chef.
 Return ONLY valid JSON matching the schema with 3 complete, realistic, delicious whole-food meals tailored to fill the user's missing micronutrients while strictly avoiding any high/upper-limit nutrients.
-Use canonical micronutrient keys matching the schema. Do not include markdown fences or prose.`;
+Use canonical micronutrient keys matching the schema. For vitamin_k_mcg, include BOTH Vitamin K1 (phylloquinone) and Vitamin K2 (menaquinones MK-4–MK-10 in eggs, aged cheeses, butter, dark poultry, meat, liver, natto, and fermented foods). Do not include markdown fences or prose.`;
 
 interface InteractionContentBlock {
   type: 'text' | 'image';
@@ -304,14 +313,14 @@ async function callGeminiInteractions(params: {
   return { rawText, modelUsed: `${model} (${thinkingLevel})` };
 }
 
-function parseMicrosRecord(raw: Record<string, unknown> | undefined): Partial<Record<NutrientType, number>> {
+export function parseMicrosRecord(raw: Record<string, unknown> | undefined): Partial<Record<NutrientType, number>> {
   const out: Partial<Record<NutrientType, number>> = {};
   if (!raw) return out;
   for (const [k, v] of Object.entries(raw)) {
-    const type = ALIAS_TO_NUTRIENT[k.toLowerCase().trim()];
+    const type = resolveNutrientAlias(k);
     const num = typeof v === 'number' ? v : Number(v);
     if (type && Number.isFinite(num) && num > 0) {
-      out[type] = num;
+      out[type] = (out[type] ?? 0) + num;
     }
   }
   return out;

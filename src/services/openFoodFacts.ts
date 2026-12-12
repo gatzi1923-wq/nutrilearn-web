@@ -2,7 +2,7 @@ import { NUTRIENT_BY_ID } from '../domain/i18n';
 import type { FoodItem, NutrientProfile, NutrientType } from '../domain/types';
 import { enrichMicronutrients, type OffIngredient } from './enrichmentEngine';
 
-const OFF_KEYS: Record<NutrientType, string[]> = {
+const OFF_KEYS: Partial<Record<NutrientType, string[]>> = {
   SODIUM: ['sodium'],
   POTASSIUM: ['potassium'],
   CALCIUM: ['calcium'],
@@ -26,8 +26,12 @@ const OFF_KEYS: Record<NutrientType, string[]> = {
   VITAMIN_C: ['vitamin-c', 'ascorbic-acid'],
   VITAMIN_D: ['vitamin-d', 'cholecalciferol'],
   VITAMIN_E: ['vitamin-e', 'alpha-tocopherol'],
-  VITAMIN_K: ['vitamin-k', 'vitamin-k1', 'phylloquinone'],
 };
+
+const VITAMIN_K1_KEYS = ['vitamin-k1', 'phylloquinone'];
+const VITAMIN_K2_GENERIC_KEYS = ['vitamin-k2', 'menaquinone'];
+const VITAMIN_K2_MK4_KEYS = ['menaquinone-4', 'mk-4'];
+const VITAMIN_K2_MK7_KEYS = ['menaquinone-7', 'mk-7'];
 
 function numAt(obj: Record<string, unknown> | undefined, key: string): number | null {
   if (!obj) return null;
@@ -59,6 +63,62 @@ function toTargetUnit(rawGrams: number, type: NutrientType, declaredUnit?: strin
   return target === 'µg' ? rawGrams * 1_000_000 : rawGrams * 1000;
 }
 
+function readSingleOffMicro(
+  nutriments: Record<string, unknown>,
+  alias: string,
+  type: NutrientType,
+  servingGrams: number
+): number | null {
+  const val100 = numAt(nutriments, `${alias}_100g`);
+  if (val100 !== null && val100 > 0) {
+    const converted = toTargetUnit(val100, type);
+    if (converted > 0) return converted;
+  }
+  const valVal = numAt(nutriments, `${alias}_value`);
+  const unitStr = typeof nutriments[`${alias}_unit`] === 'string' ? (nutriments[`${alias}_unit`] as string) : undefined;
+  if (valVal !== null && valVal > 0 && unitStr) {
+    const converted = toTargetUnit(valVal, type, unitStr);
+    if (converted > 0) return converted;
+  }
+  const valServ = numAt(nutriments, `${alias}_serving`);
+  if (valServ !== null && valServ > 0 && servingGrams > 0) {
+    const converted = toTargetUnit((valServ / servingGrams) * 100, type);
+    if (converted > 0) return converted;
+  }
+  return null;
+}
+
+/**
+ * Reads total Vitamin K (µg per 100g/ml) combining Vitamin K1 (phylloquinone) and
+ * Vitamin K2 (menaquinones such as MK-4 and MK-7). Uses `max(totalVitaminK, k1 + k2)`
+ * so labels reporting both total `vitamin-k` and K1/K2 never double-count, while
+ * K2-only labels or labels where `vitamin-k` copied K1 still capture K2 accurately.
+ */
+function extractVitaminKMcg(
+  nutriments: Record<string, unknown>,
+  servingGrams: number
+): number | null {
+  const firstPositive = (keys: string[]): number | null => {
+    for (const key of keys) {
+      const v = readSingleOffMicro(nutriments, key, 'VITAMIN_K', servingGrams);
+      if (v !== null && v > 0) return v;
+    }
+    return null;
+  };
+
+  const totalK = readSingleOffMicro(nutriments, 'vitamin-k', 'VITAMIN_K', servingGrams);
+  const k1 = firstPositive(VITAMIN_K1_KEYS);
+  const k2Generic = firstPositive(VITAMIN_K2_GENERIC_KEYS);
+  const mk4 = firstPositive(VITAMIN_K2_MK4_KEYS);
+  const mk7 = firstPositive(VITAMIN_K2_MK7_KEYS);
+  const k2Subforms = (mk4 ?? 0) + (mk7 ?? 0);
+  const k2 = Math.max(k2Generic ?? 0, k2Subforms);
+
+  const combinedSubforms = (k1 ?? 0) + k2;
+  const best = Math.max(totalK ?? 0, combinedSubforms);
+  return best > 0 ? best : null;
+}
+
 function extractLabelMicros(
   nutriments: Record<string, unknown> | undefined,
   servingGrams: number
@@ -68,32 +128,18 @@ function extractLabelMicros(
 
   for (const [type, aliases] of Object.entries(OFF_KEYS) as Array<[NutrientType, string[]]>) {
     for (const alias of aliases) {
-      const val100 = numAt(nutriments, `${alias}_100g`);
-      if (val100 !== null && val100 > 0) {
-        const converted = toTargetUnit(val100, type);
-        if (converted > 0) {
-          micros[type] = converted;
-          break;
-        }
-      }
-      const valVal = numAt(nutriments, `${alias}_value`);
-      const unitStr = typeof nutriments[`${alias}_unit`] === 'string' ? (nutriments[`${alias}_unit`] as string) : undefined;
-      if (valVal !== null && valVal > 0 && unitStr) {
-        const converted = toTargetUnit(valVal, type, unitStr);
-        if (converted > 0) {
-          micros[type] = converted;
-          break;
-        }
-      }
-      const valServ = numAt(nutriments, `${alias}_serving`);
-      if (valServ !== null && valServ > 0 && servingGrams > 0) {
-        const converted = toTargetUnit((valServ / servingGrams) * 100, type);
-        if (converted > 0) {
-          micros[type] = converted;
-          break;
-        }
+      const val = readSingleOffMicro(nutriments, alias, type, servingGrams);
+      if (val !== null && val > 0) {
+        micros[type] = val;
+        break;
       }
     }
+  }
+
+  // Vitamin K: combine Vitamin K1 (phylloquinone) + Vitamin K2 (menaquinones MK-4 / MK-7)
+  const vitaminK = extractVitaminKMcg(nutriments, servingGrams);
+  if (vitaminK !== null && vitaminK > 0) {
+    micros.VITAMIN_K = vitaminK;
   }
 
   // Fallback: derive sodium from salt_100g (1g salt = 393 mg sodium)

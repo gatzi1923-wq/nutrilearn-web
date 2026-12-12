@@ -26,12 +26,17 @@ import {
 import {
   buildTextOnlyUserPrompt,
   buildVisionUserPrompt,
+  CHEF_SYSTEM_PROMPT,
   extractInteractionOutputText,
   GEMINI_INTERACTIONS_URL,
   mergeDictatedText,
+  MICRO_ESTIMATE_SYSTEM_PROMPT,
   parseMicroEstimateJson,
+  parseMicrosRecord,
   resolveModelConfig,
+  resolveNutrientAlias,
   TEXT_ONLY_SYSTEM_PROMPT,
+  VISION_SYSTEM_PROMPT,
 } from '../services/geminiApi';
 import { mapOffResponseToFood } from '../services/openFoodFacts';
 import {
@@ -553,5 +558,101 @@ describe('NutriLearn iOS PWA Core Suite', () => {
     expect(buildAppleHealthPushShortcutUrl({ kcal: 1850, proteinG: 120, carbsG: 210, fatG: 62, fiberG: 28, micronutrients: {} }, 20797)).toContain(
       'shortcuts://run-shortcut?name=NutriLearn%20Log%20to%20Health'
     );
+  });
+
+  it('recognizes Vitamin K2 across OpenFoodFacts, Gemini aliases/prompts, and K2-rich seeded foods', () => {
+    // 1. Standalone vitamin-k2_100g (75 mcg = 0.000075 g)
+    const k2Only = mapOffResponseToFood('4009999000001', {
+      status: 1,
+      product: {
+        product_name: 'Vitamin D3 + K2 Drops',
+        serving_size: '100 ml',
+        nutriments: { 'energy-kcal_100g': 820, 'vitamin-k2_100g': 0.000075 },
+      },
+    })!;
+    expect(k2Only.nutrientsPer100.micronutrients.VITAMIN_K!).toBeCloseTo(75, 1);
+
+    // 2. K1 + MK-7 combined even when vitamin-k only copied K1 (10 + 45 = 55 mcg)
+    const k1PlusK2 = mapOffResponseToFood('4009999000002', {
+      status: 1,
+      product: {
+        product_name: 'Aged Farmhouse Gouda',
+        serving_size: '30 g',
+        nutriments: {
+          'energy-kcal_100g': 356,
+          'vitamin-k_100g': 0.00001,
+          'vitamin-k1_100g': 0.00001,
+          'menaquinone-7_100g': 0.000045,
+        },
+      },
+    })!;
+    expect(k1PlusK2.nutrientsPer100.micronutrients.VITAMIN_K!).toBeCloseTo(55, 1);
+
+    // 3. No double-counting when total vitamin-k already equals K1 + K2 (55 mcg)
+    const noDupTotal = mapOffResponseToFood('4009999000003', {
+      status: 1,
+      product: {
+        product_name: 'Fortified K1+K2 Cheese',
+        serving_size: '30 g',
+        nutriments: {
+          'energy-kcal_100g': 350,
+          'vitamin-k_100g': 0.000055,
+          'vitamin-k1_100g': 0.00001,
+          'vitamin-k2_100g': 0.000045,
+        },
+      },
+    })!;
+    expect(noDupTotal.nutrientsPer100.micronutrients.VITAMIN_K!).toBeCloseTo(55, 1);
+
+    // 4. No double-counting when supplement lists vitamin-k == mk-7 (100 mcg)
+    const noDupSupp = mapOffResponseToFood('4009999000004', {
+      status: 1,
+      product: {
+        product_name: 'MK-7 Fortified Oil',
+        serving_size: '10 ml',
+        nutriments: {
+          'energy-kcal_100g': 880,
+          'vitamin-k_100g': 0.0001,
+          'mk-7_100g': 0.0001,
+        },
+      },
+    })!;
+    expect(noDupSupp.nutrientsPer100.micronutrients.VITAMIN_K!).toBeCloseTo(100, 1);
+
+    // 5. Scanned Natto enriches high Vitamin K2 via reference profile
+    const natto = mapOffResponseToFood('4900000000005', {
+      status: 1,
+      product: {
+        product_name: 'Organic Natto Fermented Soybeans',
+        categories_tags: ['en:natto'],
+        serving_size: '50 g',
+        nutriments: { 'energy-kcal_100g': 212, proteins_100g: 17.7, carbohydrates_100g: 14.4, fat_100g: 11.0 },
+      },
+    })!;
+    expect(natto.nutrientsPer100.micronutrients.VITAMIN_K!).toBeGreaterThanOrEqual(500);
+
+    // 6. Alias resolution + summing K1 + K2 in Gemini parsers + K2 in prompts
+    for (const alias of ['vitamin_k_mcg', 'vitamin_k1_mcg', 'vitamin_k2_mcg', 'menaquinone-7', 'mk7_mcg', 'mk-4', 'phylloquinone']) {
+      expect(resolveNutrientAlias(alias), `Expected ${alias} -> VITAMIN_K`).toBe('VITAMIN_K');
+    }
+    expect(VISION_SYSTEM_PROMPT).toContain('Vitamin K2');
+    expect(TEXT_ONLY_SYSTEM_PROMPT).toContain('Vitamin K2');
+    expect(MICRO_ESTIMATE_SYSTEM_PROMPT).toContain('Vitamin K2');
+    expect(CHEF_SYSTEM_PROMPT).toContain('Vitamin K2');
+
+    expect(parseMicrosRecord({ vitamin_k1_mcg: 3, vitamin_k2_mcg: 31 }).VITAMIN_K).toBeCloseTo(34, 2);
+    expect(parseMicroEstimateJson('{"micronutrients_per_100":{"vitamin_k1_mcg":7,"mk4_mcg":14}}').VITAMIN_K).toBeCloseTo(21, 2);
+
+    // 7. Seeded K2-rich foods reflect realistic total K1 + K2 values
+    const vitK = (name: string) => SEEDED_FOODS.find((f) => f.name === name)!.nutrientsPer100.micronutrients.VITAMIN_K ?? 0;
+    expect(vitK('Eggs (Whole, Boiled)')).toBeGreaterThanOrEqual(10);
+    expect(vitK('Egg Yolks (Soft-Boiled)')).toBeGreaterThanOrEqual(25);
+    expect(vitK('Aged Cheddar Cheese')).toBeGreaterThanOrEqual(25);
+    expect(vitK('Gouda Cheese')).toBeGreaterThanOrEqual(50);
+    expect(vitK('Chicken Thighs (Skin-On, Cooked)')).toBeGreaterThanOrEqual(25);
+    expect(vitK('Grass-Fed Butter')).toBeGreaterThanOrEqual(18);
+    expect(vitK('Pork Chop (Boneless, Cooked)')).toBeGreaterThanOrEqual(7);
+    expect(vitK('Beef Liver (Pan-Seared)')).toBeGreaterThanOrEqual(12);
+    expect(vitK('Sauerkraut (Fermented Cabbage)')).toBeGreaterThanOrEqual(16);
   });
 });
